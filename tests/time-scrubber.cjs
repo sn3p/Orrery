@@ -1,0 +1,251 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const START = 2451544.5, LATE = 2458847.5;
+
+// Isolated request interception: no HTTP listener, personal profile or images.
+async function run({ browser, name, output = '.context/time-scrubber', fixtureRoot }) {
+  if (!fixtureRoot) {
+    fixtureRoot = path.join(output, 'fixture');
+    require('./fixture-builds.cjs').copyPrepared('catalog', fixtureRoot);
+  }
+  const root = path.resolve(fixtureRoot);
+  const report = [];
+  for (const renderer of ['pixi', 'three']) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, hasTouch: true });
+    const errors = [], requests = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' && !/503/.test(message.text())) errors.push(message.text());
+    });
+    let release, block = true, fail = false;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== 'https://scrubber.test') return route.abort();
+      const filename = path.resolve(root, '.' + url.pathname + (url.pathname.endsWith('/') ? 'index.html' : ''));
+      if (!filename.startsWith(root + path.sep) || !fs.existsSync(filename)) return route.fulfill({ status: 404, body: '' });
+      if (/chunks\/000002\.json$/.test(filename)) {
+        requests.push(filename);
+        if (fail) return route.fulfill({ status: 503, body: 'offline' });
+        if (block) await gate;
+      }
+      await route.fulfill({ body: fs.readFileSync(filename), contentType: {
+        '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+        '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+      }[path.extname(filename)] || 'application/octet-stream' }).catch(() => {});
+    });
+    try {
+      await page.goto(`https://scrubber.test/catalog-indexed/?renderer=${renderer}`);
+      await page.evaluate(() => window.catalogReady);
+      await page.waitForFunction(() => window.catalogTest.app.catalogLoader.sceneComplete());
+      const slider = page.getByRole('slider', { name: 'Simulation date (UTC)' });
+      assert.equal(await slider.getAttribute('step'), '1');
+      const input = value => page.evaluate(value => {
+        const el = document.getElementById('orrery-scrubber');
+        el.value = value; el.dispatchEvent(new Event('input', { bubbles: true }));
+      }, value);
+      const finish = () => slider.dispatchEvent('change');
+      const state = () => page.evaluate(() => {
+        const app = window.catalogTest.app;
+        return { jed: app.jed, scene: app.renderer.frameState.jed, count: app.asteroidsDiscovered,
+          hud: document.getElementById('orrery-count').textContent, speed: app.jedDelta,
+          pending: app.requestedJed, active: app.gui.timeline.scrubber.active };
+      });
+      await page.evaluate(() => {
+        const app = window.catalogTest.app;
+        app._jedDelta = -1.5; app.gui.updatePlayback(-1.5);
+        window.scrubFrames = [];
+        const update = app.renderer.update.bind(app.renderer);
+        app.renderer.update = (...args) => { window.scrubFrames.push(args[0].jed); return update(...args); };
+      });
+      const initialURL = page.url();
+      await input(LATE);
+      assert.equal((await state()).speed, 0);
+      assert.equal(await slider.getAttribute('aria-valuetext'), '2019-12-30 UTC');
+      await input(START + 1);
+      await page.waitForFunction(start => window.catalogTest.app.jed === start + 1, START);
+      assert.equal(requests.length, 0, 'Passing over an uncached date does not download it');
+      assert.equal(page.url(), initialURL, 'Previews do not write the share URL');
+      assert.equal((await state()).scene, START + 1);
+      await finish();
+      assert.equal((await state()).speed, 0);
+      assert.equal(new URL(page.url()).searchParams.get('date'), '2000-01-02');
+      assert.equal(await page.locator('#orrery-playback').getAttribute('aria-label'), 'Resume reverse playback');
+
+      // The due frame must survive new input arriving between timer and rAF.
+      await input(START + 2);
+      await page.evaluate(async start => {
+        const app = window.catalogTest.app, scrub = app.gui.timeline.scrubber;
+        app.autoRender = false; app.cancelRender();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (!scrub.previewDue) throw Error('Expected a due preview');
+        const el = document.getElementById('orrery-scrubber');
+        el.value = start + 3; el.dispatchEvent(new Event('input', { bubbles: true }));
+        app.renderFrame();
+        if (app.jed !== start + 3) throw Error('New input starved a due preview');
+        app.autoRender = true;
+      }, START);
+      await finish();
+
+      // An exhausted cold request keeps the complete frame and never retries
+      // merely because the pointer advances. Returning to cache stays usable.
+      fail = true;
+      await page.evaluate(() => { window.catalogTest.app.catalogLoader.retryDelays = []; });
+      const failedBefore = await state();
+      await input(LATE);
+      await page.waitForFunction(() => !!window.catalogTest.app.catalogLoader.error);
+      assert.equal((await state()).jed, failedBefore.jed);
+      assert.equal((await state()).hud, failedBefore.hud);
+      for (const width of [861, 900, 1000]) {
+        await page.setViewportSize({ width, height: 600 });
+        assert((await slider.boundingBox()).width >= 200, `Error feedback must not squeeze the slider at ${width}px`);
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const failedRequests = requests.length;
+      await input(LATE + 1);
+      await page.waitForTimeout(250);
+      assert.equal(requests.length, failedRequests, 'Moving previews cannot revive exhausted reads');
+      await input(START); await finish();
+      await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
+      fail = false;
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+
+      // Slow cold load: old scene and count survive; cached reversal wins even
+      // when the abandoned request completes later.
+      const before = await state();
+      await input(LATE);
+      await page.waitForFunction(() => !!window.catalogTest.app.catalogLoader.request);
+      assert.equal((await state()).jed, before.jed);
+      assert.equal((await state()).scene, before.scene);
+      assert.equal((await state()).hud, before.hud);
+      assert.match(await page.locator('#orrery-status').textContent(), /Buffering/);
+      await input(START);
+      await finish();
+      await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
+      release(); block = false;
+      await page.waitForTimeout(100);
+      assert.equal((await state()).jed, START);
+      assert.equal((await state()).count, 4);
+      await input(LATE); await finish();
+      await page.waitForFunction(late => window.catalogTest.app.jed === late, LATE);
+      assert.equal((await state()).count, 6);
+      assert.equal((await state()).scene, LATE);
+      assert.equal((await state()).hud, '6');
+
+      // Native keyboard (including global Space exclusion) and pointer paths.
+      await slider.focus();
+      await page.keyboard.press('Home');
+      await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(start => window.catalogTest.app.jed === start + 1, START);
+      await page.keyboard.press('Space');
+      assert.equal((await state()).speed, 0);
+      const bounds = await slider.boundingBox();
+      await page.mouse.move(bounds.x + 20, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width - 20, bounds.y + bounds.height / 2, { steps: 20 });
+      await page.mouse.up();
+      assert.equal((await state()).active, false);
+      assert.equal((await state()).speed, 0);
+      await page.waitForFunction(() => !window.catalogTest.app.pendingSeek);
+      await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      assert.equal((await state()).active, false);
+      assert.equal((await state()).speed, 0);
+
+      // Dialog supersedes a queued gesture and expands navigation bounds.
+      await input(START + 10);
+      await page.evaluate(() => { window.catalogTest.app.jed = 2415020.5; });
+      await page.waitForFunction(() => window.catalogTest.app.jed === 2415020.5 && !window.catalogTest.app.pendingSeek);
+      await page.waitForTimeout(200);
+      assert.equal(Number(await slider.getAttribute('min')), 2415020.5);
+      await page.locator('#orrery-date').click();
+      await page.getByLabel('UTC date', { exact: true }).fill('1980-01-01');
+      await page.locator('#orrery-date-form button[type=submit]').click();
+      await page.waitForFunction(() => window.catalogTest.app.jed === 2444239.5);
+
+      for (const viewport of [{ width: 320, height: 240 }, { width: 320, height: 568 }, { width: 375, height: 667 }, { width: 768, height: 400 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(viewport);
+        await input(START + 10);
+        const layout = await page.evaluate(() => {
+          const box = id => {
+            const r = document.querySelector(id).getBoundingClientRect();
+            return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+          };
+          return { width: innerWidth, height: innerHeight, scroll: document.documentElement.scrollWidth,
+            slider: box('#orrery-scrubber'), label: box('#orrery-scrubber-target'), readouts: box('.orrery-readouts') };
+        });
+        assert.equal(layout.scroll, layout.width, 'No horizontal overflow');
+        assert(layout.slider.height >= 32 && layout.slider.width > 200);
+        for (const box of [layout.slider, layout.label, layout.readouts]) assert(box.x >= 0 && box.right <= layout.width && box.y >= 0 && box.bottom <= layout.height);
+        assert(layout.label.bottom <= layout.slider.y, 'Target label stays above the hit area');
+        assert(layout.slider.bottom <= layout.readouts.y, 'Slider stays above existing controls');
+        await finish();
+      }
+      await page.waitForFunction(() => !window.catalogTest.app.pendingSeek);
+      await input(START + 20);
+      await page.evaluate(async () => {
+        const app = window.catalogTest.app;
+        await app.switchRenderer(app.rendererId === 'pixi' ? 'three' : 'pixi');
+        if (app.gui.timeline.scrubber.active || app.gui.timeline.scrubber.timer != null) throw Error('Renderer switch left a gesture active');
+      });
+      await page.waitForFunction(start => window.catalogTest.app.jed === start + 20, START);
+      await page.evaluate(async renderer => { await window.catalogTest.app.switchRenderer(renderer); }, renderer);
+
+      // Bundled callers share the same transactional boundary, including when
+      // several new inputs replace an already due frame and a draw is skipped.
+      const rows = JSON.parse(fs.readFileSync('tests/fixtures/consumer-v1/ties/full/catalog.json'));
+      await page.evaluate(rows => {
+        const app = window.catalogTest.app;
+        app.setAsteroids(rows); app.autoRender = false; app.cancelRender();
+      }, rows);
+      const bundledBefore = await state();
+      await input(START + 30);
+      await page.waitForTimeout(300);
+      await input(START + 31); await input(START + 32);
+      assert.equal((await state()).jed, bundledBefore.jed, 'Queued bundled dates must not reach the HUD before drawing');
+      await page.evaluate(() => {
+        const app = window.catalogTest.app, render = app.renderer.render;
+        app.renderer.render = () => null;
+        app.renderFrame();
+        app.renderer.render = render;
+      });
+      assert.equal((await state()).jed, bundledBefore.jed, 'Skipped draw restores the committed date');
+      assert.equal((await state()).scene, bundledBefore.scene);
+      await page.evaluate(() => window.catalogTest.app.renderFrame());
+      assert.equal((await state()).jed, START + 32);
+      await finish();
+
+      // Real-time preference survives a scrub to today, without resuming.
+      await page.evaluate(() => {
+        const app = window.catalogTest.app;
+        app.holdAtPresent = true;
+        const el = document.getElementById('orrery-scrubber');
+        el.value = el.max;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        app.renderFrame();
+        if (!app.holdAtPresent || app.jedDelta !== 0) throw Error('Scrub changed real-time preference or resumed');
+      });
+      await input(START + 35);
+      await page.evaluate(() => {
+        const app = window.catalogTest.app;
+        window.dispatchEvent(new Event('blur'));
+        if (app.gui.timeline.scrubber.active || app.scrubDeferred) throw Error('Window blur left stale preview intent');
+        app.renderFrame();
+      });
+      assert.equal((await state()).jed, START + 35);
+      assert.deepEqual(errors, []);
+      report.push({ renderer, status: 'passed', coldRequests: requests.length,
+        previewFrames: await page.evaluate(() => window.scrubFrames.length) });
+      await input(START + 40);
+      await page.evaluate(() => window.catalogTest.app.destroy());
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('#orrery-scrubber-row').isHidden(), true);
+    } finally { release(); await page.close(); }
+  }
+  fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(path.join(output, `${name}-scrubber.json`), JSON.stringify(report, null, 2));
+  return report;
+}
+module.exports = { run };

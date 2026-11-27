@@ -181,6 +181,28 @@ complete preceding population. See the PR's verification report for measured
 conditions and limitations. Physical Safari/iOS and real monitor transitions
 remain unverified.
 
+## Time scrubber
+
+The shared footer slider pauses playback, previews dates while dragging, and stays
+paused on release. Arrow keys step by a UTC day; Home/End use the current bounds.
+The date dialog remains available for precise entry. Bounds start at the configured
+beginning and today, expand for an explicitly chosen outside date, and stay fixed
+during a gesture. Scrubbing preserves the real-time preference and signed resume speed.
+
+Each input immediately replaces the pending seek intent. Cached previews coalesce
+into the next eligible frame, with a 16–250ms interval adapted to CPU frame submission
+cost. This is not a GPU-completion measurement. Cold targets settle for 160ms before
+starting new reads; release flushes the final intent immediately. Deferred demand can
+stop excess reads while retaining useful ordered-prefix work, without pumping new
+requests or restarting exhausted retries for each pointer movement.
+
+Scene, date and counts still publish through the draw-receipt transaction in both
+renderers. The target label is separate from the committed date. Share URLs and new
+comet windows settle on release; obsolete comet windows cannot replace newer intent.
+No additional data export, asteroid cache or discovery-playback mode is introduced.
+Large forward seeks still require the missing catalogue prefix, and a single phase
+rebase can still be expensive. The scheduler bounds repeated work, not catalogue size.
+
 ## Adopted source and provenance
 
 Source: [Orrery3D master 93a3e1f](https://github.com/sn3p/Orrery3D/tree/93a3e1f4a36d8fdceb513bdfdca20beddb3348d6),

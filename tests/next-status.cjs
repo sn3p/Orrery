@@ -10,7 +10,10 @@ async function checkStatus(page, retained) {
   const readouts = page.locator('.orrery-readouts');
   assert.equal(await readouts.isVisible(), retained, 'Only committed readouts are visible');
   const box = await status.boundingBox(), identity = await page.locator('.orrery-identity').boundingBox();
-  assert(box.y > page.viewportSize().height / 2, 'Status stays in the bottom area');
+  // Retained controls now include a scrubber. In short viewports the footer
+  // may occupy more than half the screen, but all feedback must remain visible.
+  assert(box.y >= 0, 'Status stays inside the viewport');
+  if (!retained) assert(box.y > page.viewportSize().height / 2, 'Initial status stays in the bottom area');
   assert(box.x + box.width <= page.viewportSize().width - 8 && box.y + box.height <= page.viewportSize().height - 8);
   assert(box.x + box.width < identity.x || box.y + box.height < identity.y, 'Status and identity do not overlap');
   const narrow = page.viewportSize().width <= 860;
@@ -20,7 +23,11 @@ async function checkStatus(page, retained) {
   }
   if (retained) {
     const data = await readouts.boundingBox();
-    if (narrow) assert.equal(box.y + box.height + 4, data.y, 'Narrow feedback sits immediately above the retained readout');
+    if (narrow) {
+      const scrubber = await page.locator('#orrery-scrubber-row').boundingBox();
+      assert.equal(box.y + box.height + 4, scrubber.y, 'Narrow feedback sits immediately above the scrubber');
+      assert.equal(scrubber.y + scrubber.height, data.y, 'Scrubber stays above the retained readout');
+    }
     else {
       assert(box.x + box.width < data.x || data.x + data.width < box.x, 'Desktop feedback does not overlap retained readouts');
       assert(Math.abs(box.y + box.height - (data.y + data.height)) <= 1, 'Desktop feedback shares the footer baseline');

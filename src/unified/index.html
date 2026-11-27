@@ -13,6 +13,11 @@
     <div class="orrery" id="orrery"></div>
     <div class="orrery-fps" id="orrery-fps"></div>
     <footer class="orrery-footer">
+      <div class="orrery-scrubber-row" id="orrery-scrubber-row" hidden>
+        <input type="range" id="orrery-scrubber" step="1" aria-label="Simulation date (UTC)" aria-describedby="orrery-scrubber-help" />
+        <span id="orrery-scrubber-target" aria-hidden="true"></span>
+        <span id="orrery-scrubber-help" class="orrery-sr-only">Move through time. Scrubbing pauses playback; release stays paused. Use the date button for precise entry.</span>
+      </div>
       <div class="orrery-readouts" role="group" aria-label="Playback controls, simulation date and discovery count" hidden>
         <button type="button" class="orrery-playback" id="orrery-playback" aria-label="Pause playback" aria-keyshortcuts="Space">
           <span class="orrery-control-indicator" id="orrery-playback-indicator" aria-hidden="true">[⏸︎]</span>
@@ -53,7 +58,7 @@
       <form method="dialog" class="orrery-intro-card">
         <h1 class="orrery-dialog-title" id="orrery-intro-title">Orrery</h1>
         <p>Explore the Solar System in <span class="orrery-intro-renderers" id="orrery-intro-renderers" role="group" aria-label="Renderer"><button type="button" class="orrery-intro-action orrery-intro-renderer" data-renderer="three" aria-pressed="false">3D</button> or <button type="button" class="orrery-intro-action orrery-intro-renderer" data-renderer="pixi" aria-pressed="false">2D</button></span>. Numbered minor planets appear as their discovery dates are reached; new discoveries glow green. Choose comets separately in Options.</p>
-        <p>Pause playback or select the <button type="button" class="orrery-intro-action" id="orrery-intro-date">date</button> to jump in time. Scroll to zoom; on touch screens, drag vertically to zoom in 2D or drag to orbit in 3D.</p>
+        <p>Scrub through time, pause playback or select the <button type="button" class="orrery-intro-action" id="orrery-intro-date">date</button> to jump precisely. Scroll to zoom; on touch screens, drag vertically to zoom in 2D or drag to orbit in 3D.</p>
         <p>Open <button type="button" class="orrery-intro-action" id="orrery-intro-options" aria-label="Open options">[+] options</button> to choose objects, <button type="button" class="orrery-intro-action" id="orrery-intro-glossary" aria-haspopup="dialog" aria-controls="orrery-glossary">minor-planet groups</button> and paths. Set a negative speed to rewind. The count includes only minor planets with known discovery dates in the selected groups.</p>
         <p>Positions are modelled, not live observations. Asteroids follow approximate fixed orbits; comets follow JPL Horizons predictions.</p>
         <p>Planets are reference bodies independent of discovery dates. When included, Ceres, Pluto, Haumea, Makemake and Eris are labelled as dwarf planets. Named dwarf planets are excluded from the asteroid count. The compact orbit model is checked against JPL Horizons from 1800 to 2100; other dates use approximate extrapolation.</p>
