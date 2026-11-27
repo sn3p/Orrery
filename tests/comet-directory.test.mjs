@@ -82,7 +82,8 @@ test('fresh selection, moving windows and hide preserve useful work without star
   releases.shift()();await pending;
   while(!releases.length)await new Promise(r=>setImmediate(r));
   assert.equal(calls.length,3,'Follow only the latest requested window');
-  assert.equal(a.data[row.id].displayWindow.start,calls[1].start);
+  assert.equal(a.data[row.id],model,'Obsolete window completion must not replace the visible series');
+  assert.equal(a.states[row.id],'loading');
   releases.shift()();while(a.requests.size)await new Promise(r=>setImmediate(r));
   assert.equal(a.data[row.id].displayWindow.start,calls[2].start);
   await a.select([],false,context(500));assert.deepEqual(a.data,{});a.close();
@@ -133,5 +134,29 @@ test('drawing and Fit honor zero and negative exclusive coverage endpoints',asyn
     assert(strips[0].points.flat().every(Number.isFinite));
     const fit=cometFitPoints({c1:model},['c1'],start+2,[{id:'c1',periodDays:10}]);
     assert.equal(fit.length,strips[0].points.length+1);assert(fit.flat().every(Number.isFinite));
+  }
+});
+
+test('obsolete comet windows cannot publish success or failure after a reversal', async () => {
+  for (const fail of [false, true]) {
+    const row = { ...entry, periodDays: 10, coverage: [{ start: 0, end: 10000, end_inclusive: true }] };
+    let release, delayed = false;
+    const source = { getObject: () => row, close() {}, async loadWindow() {
+      if (delayed) { await new Promise(resolve => { release = resolve; }); if (fail) throw Error('old window failed'); }
+      return { segments: [] };
+    } };
+    const acquisition = new Acquisition(() => {}, async () => source);
+    const context = jed => ({ jed, catalogue: [row] });
+    await acquisition.select([row.id], false, context(100));
+    const original = acquisition.data[row.id];
+    delayed = true;
+    const pending = acquisition.select([row.id], false, context(500));
+    while (!release) await new Promise(resolve => setImmediate(resolve));
+    void acquisition.select([row.id], false, context(100));
+    release(); await pending;
+    assert.equal(acquisition.data[row.id], original);
+    assert.equal(acquisition.states[row.id], 'ready', 'Returning to the cached window settles loading');
+    assert.equal(acquisition.requests.size, 0);
+    acquisition.close();
   }
 });

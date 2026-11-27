@@ -103,6 +103,7 @@ export default class Acquisition {
       this.states[id] = 'loading';
       const valid = () => !this.closed && generation === this.generation && this.requests.get(id) === request;
       request.completion = (async () => {
+        let requestedWindow;
         try {
           const source = await this.source();
           if (!valid()) return;
@@ -111,7 +112,11 @@ export default class Acquisition {
             const entry = source.getObject(id);
             const legacy = entry?.trajectory?.kind === 'legacy';
             const window = this.windows[id];
+            requestedWindow = window;
             const result = await source.loadWindow(id, { ...window, signal: request.signal });
+            // Cache work may finish after a newer seek. Only the latest window
+            // may replace the visible series; finally follows the newer intent.
+            if (!valid() || !sameWindow(window, this.windows[id])) return;
             // Legacy paths retain their established grid-rounded presentation.
             // New segmented paths draw exactly the bounded window requested,
             // independent of which support blocks happen to be resident.
@@ -136,14 +141,15 @@ export default class Acquisition {
         } catch {
           // Own cancellations invalidate the request before rejecting. Any error
           // from a still-current read (including AbortError) needs recovery UI.
-          if (valid()) this.states[id] = 'error';
+          if (valid() && (!requestedWindow || sameWindow(requestedWindow, this.windows[id]))) this.states[id] = 'error';
         } finally {
           if (valid()) {
             this.requests.delete(id); this.changed();
             // Finish useful work before following the latest playback window.
             // A failure remains explicitly retryable, even if playback advances.
             if (windowed && this.selection && this.states[id] !== 'error'
-              && !sameWindow(this.loadedWindows?.[id], this.windows[id])) {
+              && ((requestedWindow && !sameWindow(requestedWindow, this.windows[id]))
+                || !sameWindow(this.loadedWindows?.[id], this.windows[id]))) {
               void this.select(this.selection.ids, false, this.selection.context);
             }
           }

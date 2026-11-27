@@ -38,6 +38,7 @@ export default class CatalogLoader {
     this.errorKind = null;
     this.failedRequiredCount = 0;
     this.failures = 0;
+    this.deferred = false;
   }
 
   activate(source, date) {
@@ -61,7 +62,8 @@ export default class CatalogLoader {
     return this.graphicsValid && this.readyToDraw(date) && this.source.countThrough(date) <= this.graphicsCount;
   }
 
-  demand(date, { playing = this.playing, hidden = this.hidden, daysPerSecond = this.daysPerSecond } = {}) {
+  demand(date, { playing = this.playing, hidden = this.hidden, daysPerSecond = this.daysPerSecond,
+    defer = false, retryOnAdvance = true } = {}) {
     if (this.disposed || !this.source) return false;
     requireValue(Number.isFinite(daysPerSecond), "playback speed");
     const required = this.source.countThrough(date);
@@ -70,11 +72,12 @@ export default class CatalogLoader {
     this.playing = playing;
     this.hidden = hidden;
     this.daysPerSecond = daysPerSecond;
+    this.deferred = defer;
     this.cancelUnneededRead();
     // A speculative failure gets a fresh bounded attempt once those records
     // become necessary. Recovery signals may also retry a required read, but
     // repeated frames at the same blocked date cannot create a retry loop.
-    if (this.errorKind === "read" && ((this.buffering && required > this.failedRequiredCount) || resume)) this.retry();
+    if (!defer && this.errorKind === "read" && ((retryOnAdvance && this.buffering && required > this.failedRequiredCount) || resume)) this.retry();
     this.pump();
     return this.readyToDraw(date);
   }
@@ -139,7 +142,7 @@ export default class CatalogLoader {
   loseGraphics() { this.graphicsValid = false; this.changed(); }
 
   pump() {
-    if (!this.source || this.disposed || this.request || this.retryTimer || this.error) return;
+    if (!this.source || this.disposed || this.deferred || this.request || this.retryTimer || this.error) return;
     const end = this.targetEnd(), start = this.committedCount;
     if (end <= start) return;
     const generation = this.generation, source = this.source, controller = new AbortController();

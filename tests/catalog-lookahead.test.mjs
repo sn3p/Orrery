@@ -81,3 +81,34 @@ test('lookahead is capped at the catalogue end and speed must be finite', () => 
   assert.equal(loader.targetEnd(), source.info.counts.discovery_export);
   assert.throws(() => loader.demand(last.first_disc, { daysPerSecond: NaN }), /playback speed/);
 });
+
+test('deferred scrub demand retargets without starting reads or reviving failed attempts', () => {
+  const source = makeSource([10, 10, 0, 10]);
+  const first = source.info.chunks[0], last = source.info.chunks.at(-1);
+  let reads = 0;
+  const read = source.read;
+  source.read = (...args) => { reads++; return read(...args); };
+  const loader = new CatalogLoader({ activate() {}, commit() {}, changed() {} });
+  loader.activate(source, first.first_disc - 1);
+  for (const date of [last.last_disc, first.last_disc, last.first_disc]) {
+    loader.demand(date, { playing: false, defer: true, retryOnAdvance: false });
+    loader.pump();
+  }
+  assert.equal(reads, 0, 'Passing over cold dates cannot start a read');
+  loader.demand(last.last_disc, { playing: false, retryOnAdvance: false });
+  assert.equal(reads, 1);
+  const request = loader.request;
+  loader.demand(first.last_disc, { defer: true });
+  assert.equal(request.controller.signal.aborted, false, 'Retain useful in-flight prefix work');
+  loader.accept({ type: 'batch', sourceId: 's', catalogId: 'c', start: 0, end: first.end }, loader.generation);
+  assert.equal(request.controller.signal.aborted, true, 'Stop surplus work once the latest prefix is satisfied');
+  assert.equal(loader.accept({ type: 'batch', sourceId: 's', catalogId: 'c', start: 0, end: first.end }, loader.generation), false);
+  loader.request = null;
+  loader.error = new Error('offline'); loader.errorKind = 'read'; loader.failedRequiredCount = first.end;
+  loader.demand(last.last_disc, { defer: false, retryOnAdvance: false });
+  assert.equal(reads, 1, 'Preview targets cannot reset an exhausted retry budget');
+  loader.demand(last.last_disc);
+  assert.equal(reads, 2, 'Final release can make one fresh bounded attempt');
+  assert.equal(loader.accept({ type: 'batch', sourceId: 's', catalogId: 'c', start: first.end, end: last.end }, loader.generation - 1), false);
+  loader.dispose();
+});
