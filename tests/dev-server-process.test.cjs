@@ -83,7 +83,9 @@ test('next-dev waits keep polling in a reloaded document whose bundle has not ru
   const { probe } = require('./next-dev.cjs');
   const evaluate = (predicate, window, ...args) => vm.runInNewContext(`(${predicate})(...args)`, { window, args });
   // Nightly 46141818179: the former wait named the probe as a bare identifier,
-  // which throws in that document and rejected page.waitForFunction.
+  // which throws in that document and rejected page.waitForFunction. This first
+  // assertion shows the harness reproduces that; the loop then holds every
+  // predicate the test actually polls to returning false there instead.
   assert.throws(() => evaluate(previous => previewProbe.reloaded && previewProbe.documentId !== previous, {}, 'first'),
     /previewProbe is not defined/);
   for (const [name, predicate] of Object.entries(probe)) assert.equal(evaluate(predicate, {}, 'first'), false, name);

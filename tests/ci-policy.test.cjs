@@ -243,7 +243,7 @@ test('planner CLI handles real PR divergence, rename/delete, push, missing histo
   }
 });
 
-test('native selection retains core in Chromium, smoke in other engines and two independent standalone cases', async () => {
+test('native selection retains core in Chromium, smoke in other engines and two independent standalone cases', async t => {
   const cli = require.resolve('@playwright/test/cli');
   const list = (groups, runMode, args) => [process.execPath, [cli, 'test', '--list', '--reporter=json', ...args], {
     encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
@@ -258,19 +258,22 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     visit(JSON.parse(stdout)); return rows;
   };
   const discover = (groups, runMode = 'full', ...args) => parse(execFileSync(...list(groups, runMode, args)));
-  // Each workflow job's share of the duration-based assignment (ci-shards.cjs),
-  // from one native listing per project under that plan's selection.
+  // Each workflow job's share of the duration-based assignment, exactly as the
+  // job obtains it: scripts/ci-shard.cjs writes the list and the real CLI must
+  // resolve it to the assigned cases. One unfiltered listing per project.
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-policy-shards-'));
+  t.after(() => fs.rmSync(output, { recursive: true, force: true }));
   const discoverJobs = (groups, runMode, jobs) => {
-    const { assign, discover: discoverCases, parseShard } = require('./ci-shards.cjs');
-    const assignments = new Map();
-    return jobs.map(job => {
-      if (!assignments.has(job.project)) {
-        const cases = discoverCases(job.project, { env: list(groups, runMode, [])[2].env });
-        assignments.set(job.project, assign(cases, job.project, jobs.filter(other => other.project === job.project).length));
-      }
-      return assignments.get(job.project).shards[parseShard(job.shard).current - 1].cases
-        .map(row => ({ title: row.titlePath.at(-1), project: job.project }));
-    });
+    const { discover: discoverCases } = require('./ci-shards.cjs');
+    const { select } = require('../scripts/ci-shard.cjs');
+    const env = list(groups, runMode, [])[2].env, inventory = new Map();
+    const find = (project, { args = [] } = {}) => {
+      if (args.length) return discoverCases(project, { args, env });
+      if (!inventory.has(project)) inventory.set(project, discoverCases(project, { env }));
+      return inventory.get(project);
+    };
+    return jobs.map(job => select(job.project, job.shard, { output: path.join(output, `${job.id}.txt`), find }).mine.cases
+      .map(row => ({ title: row.titlePath.at(-1), project: job.project })));
   };
   const core = discover('core');
   assert.equal(core.length, 55);

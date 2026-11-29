@@ -39,7 +39,7 @@ function readBlob(zip, unpack = file => execFileSync('unzip', ['-p', file, 'repo
         const visit = (suite, parents) => {
           for (const entry of suite.entries || []) {
             if (entry.testId) identities.set(entry.testId, { project: params.project.name, file: file.title, titlePath: [...parents, entry.title] });
-            else visit(entry, [...parents, entry.title]);
+            else visit(entry, entry.title ? [...parents, entry.title] : parents);
           }
         };
         visit(file, []);
@@ -98,13 +98,20 @@ function record(runs, { output = timingsFile, find = discover, read = readBlob, 
     // longer exist are dropped, current cases without a duration are listed.
     const env = { ...process.env };
     for (const name of ['BROWSERS', 'ORRERY_TEST_GROUPS', 'ORRERY_TEST_MODE', 'ORRERY_PREVIOUS_COVERAGE']) delete env[name];
-    const dropped = [], unmeasured = [];
+    const dropped = [], unmeasured = [], previous = loadTimings(output);
     for (const project of projects) {
       const current = new Set(find(project, { env }).map(key));
       for (const name of Object.keys(data.engines[project] || {})) {
         if (!current.has(name)) { delete data.engines[project][name]; dropped.push(`${project}: ${name}`); }
       }
       for (const name of current) if (data.engines[project]?.[name] === undefined) unmeasured.push(`${project}: ${name}`);
+      // A routine, draft or failed run measures only part of the suite. Writing
+      // it would replace known durations of current cases with estimates.
+      const measured = cases => [...current].filter(name => cases?.[name] !== undefined).length;
+      if (measured(data.engines[project]) < measured(previous.engines[project])) {
+        throw new Error(`${project}: these runs measure ${measured(data.engines[project])} current cases, the recorded timings ${measured(previous.engines[project])}. `
+          + 'Use successful full runs (nightly, manual or readiness).');
+      }
     }
     fs.writeFileSync(output, `${JSON.stringify(data, null, 2)}\n`);
     return { data, dropped, unmeasured };

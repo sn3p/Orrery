@@ -15,7 +15,8 @@ function select(project, shard, { output = '.context/shard-tests.txt', timings =
   const resolved = find(project, { args: [`--test-list=${output}`] }).map(row => row.id).sort();
   const expected = mine.cases.map(row => row.id).sort();
   if (resolved.length !== expected.length || resolved.some((id, index) => id !== expected[index])) {
-    throw new Error(`Shard ${shard} of ${project}: Playwright resolved ${resolved.length} cases from ${output}, expected ${expected.length}`);
+    throw new Error(`Shard ${shard} of ${project}: Playwright resolved ${resolved.length} cases from ${output}, expected ${expected.length}. `
+      + 'A test title must not equal a describe title beside it, and tests must be declared in their own spec file.');
   }
   return { project, shard, output, cases: cases.length, assignment, mine };
 }

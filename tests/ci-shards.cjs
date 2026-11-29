@@ -101,7 +101,8 @@ function discover(project, { args = [], env = process.env, execute = execFileSyn
         if (item.projectName === project) rows.push({ id: spec.id, file: spec.file, titlePath: [...parents, spec.title] });
       }
     }
-    for (const child of suite.suites || []) visit(child, [...parents, child.title]);
+    // Playwright leaves an untitled describe out of a test's title path.
+    for (const child of suite.suites || []) visit(child, child.title ? [...parents, child.title] : parents);
   };
   for (const file of report.suites || []) visit(file, []);
   return rows;

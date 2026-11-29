@@ -150,21 +150,18 @@ test('committed timings are valid and every workflow shard resolves through Play
       const mean = predicted.reduce((sum, value) => sum + value, 0) / predicted.length;
       assert(Math.max(...predicted) / mean <= imbalance, `${project}: predicted ${predicted.map(Math.round).join('/')} s`);
     }
-    // Draft and partial readiness reuse select fewer cases; the remainder is
-    // still partitioned exactly once among the same jobs.
+    // A readiness run after a draft excludes the draft's coverage; the remainder
+    // is partitioned among the same jobs, again resolved by the real CLI.
+    // (Draft and routine plans go through select() in ci-policy.test.cjs.)
     const draft = plan(['package-lock.json'], { draft: true });
     const previous = { groups: draft.groups, mode: draft.mode, projects: [...new Set(draft.matrix.include.map(job => job.project))] };
-    for (const [matrix, env] of [
-      [draft.matrix.include, environment({ ORRERY_TEST_GROUPS: draft.groups, ORRERY_TEST_MODE: draft.mode })],
-      [full, environment({ ORRERY_TEST_GROUPS: 'full', ORRERY_TEST_MODE: 'full', ORRERY_PREVIOUS_COVERAGE: JSON.stringify(previous) })],
-    ]) {
-      const project = 'chromium';
-      const count = matrix.filter(job => job.project === project).length;
-      const selected = discover(project, { env });
-      assert(selected.length < find(project).length && selected.length >= count);
-      const assignment = assign(selected, project, count, committed);
-      assert.deepEqual(ids(assignment.shards), selected.map(item => item.id).sort());
-      assert(assignment.shards.every(shard => shard.cases.length > 0));
+    const reusing = finder(environment({ ORRERY_TEST_GROUPS: 'full', ORRERY_TEST_MODE: 'full', ORRERY_PREVIOUS_COVERAGE: JSON.stringify(previous) }));
+    for (const project of previous.projects) {
+      const jobs = full.filter(job => job.project === project);
+      const remaining = reusing(project);
+      assert(remaining.length > 0 && remaining.length < find(project).length, `${project}: reuse narrows the selection`);
+      const shards = jobs.map(job => select(project, job.shard, { output: path.join(directory, `reuse-${job.id}.txt`), find: reusing }));
+      assert.deepEqual(ids(shards.map(shard => shard.mine)), remaining.map(item => item.id).sort(), `${project}: exact partition after reuse`);
     }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
@@ -229,6 +226,7 @@ test('the rebalance command rewrites timings against the current inventory', () 
     reports[9] = [{ run: 7, project: 'chromium', results: [] }];
     assert.throws(() => record(['9'], options), /belongs to another run/);
     assert.equal(fs.readFileSync(output, 'utf8'), 'previous contents', 'A rejected refresh leaves the recorded timings untouched');
+    fs.rmSync(output);
     const result = record(['7', '8'], options);
     assert.deepEqual(result.dropped, ['chromium: a.spec.cjs › removed']);
     assert.deepEqual(result.unmeasured, ['chromium: a.spec.cjs › added']);
@@ -236,6 +234,19 @@ test('the rebalance command rewrites timings against the current inventory', () 
     assert.equal(written.problem, null);
     assert.deepEqual(written.engines, { chromium: { 'a.spec.cjs › one': 15 }, firefox: { 'a.spec.cjs › one': 12 } });
     assert.deepEqual(written.sources.map(item => item.run), [7, 8]);
+    // A later run that measures fewer of the current cases (routine, draft or
+    // failed) is refused, and the recorded timings stay as they were.
+    const before = fs.readFileSync(output, 'utf8');
+    assert.throws(() => record(['8'], options), /firefox: these runs measure 0 current cases, the recorded timings 1\. Use successful full runs/);
+    reports[8][0].results.push({ title: 'one-failed', seconds: 1 });
+    reports[7][0].results[0].status = 'failed';
+    assert.throws(() => record(['7'], options), /chromium: these runs measure 0 current cases, the recorded timings 1/);
+    assert.equal(fs.readFileSync(output, 'utf8'), before);
+    // Measuring more is accepted: the added case now has a duration.
+    reports[7][0].results[0].status = 'passed';
+    reports[7][0].results.push({ title: 'added', seconds: 5 });
+    assert.deepEqual(record(['7'], options).unmeasured, []);
+    assert.equal(loadTimings(output).engines.chromium['a.spec.cjs › added'], 5);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 

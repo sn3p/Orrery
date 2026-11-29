@@ -277,7 +277,9 @@ npm run test:rebalance -- <run id> [<run id>...]
 
 This downloads those runs' blob reports with `gh`, rewrites
 `tests/shard-timings.json`, drops recorded cases that no longer exist and lists
-current cases that remain unmeasured. Commit the result. `ci-shards.test.cjs`
+current cases that remain unmeasured. It refuses runs that measure fewer of the
+current cases than the file already does (a routine, draft or failed run), so a
+partial run cannot replace known durations with estimates. Commit the result. `ci-shards.test.cjs`
 fails when the committed file is invalid or predicts a shard more than 1.25×
 its engine's mean; the latter means a single case has outgrown its shard and
 should be split. Renaming or adding a case needs no timing edit: it runs with
