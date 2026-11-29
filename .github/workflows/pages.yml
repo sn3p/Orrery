@@ -192,7 +192,8 @@ jobs:
       ORRERY_TEST_GROUPS: ${{ needs.plan.outputs.groups }}
       ORRERY_TEST_MODE: ${{ needs.plan.outputs.mode }}
       ORRERY_PREVIOUS_COVERAGE: ${{ needs.plan.outputs.previous }}
-    runs-on: ubuntu-latest
+    # Keep browser system dependencies off the ubuntu-latest image transition.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -275,7 +276,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.standalone == 'true'
     # Two public-entry tests build independently; no prepared fixture download.
-    runs-on: ubuntu-latest
+    # Keep browser system dependencies off the ubuntu-latest image transition.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out source

@@ -8,7 +8,8 @@ permissions:
   contents: read
 jobs:
   exact-data:
-    runs-on: ubuntu-latest
+    # Match the pinned browser runners in pages.yml.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       matrix:

@@ -42,6 +42,22 @@ test('workflow protects readiness coverage while superseding routine PR updates'
   assert.equal(render(workflow.concurrency.queue, master), 'max');
 });
 
+test('all browser-installing jobs use the pinned Ubuntu release', () => {
+  const yaml = require('js-yaml');
+  let checked = 0;
+  for (const filename of fs.readdirSync('.github/workflows').filter(name => /\.ya?ml$/.test(name))) {
+    const workflow = yaml.load(fs.readFileSync(path.join('.github/workflows', filename), 'utf8'));
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      const installsBrowser = job.steps?.some(step => step.uses === './.github/actions/browser-setup'
+        || /playwright\s+install/.test(step.run || ''));
+      if (!installsBrowser) continue;
+      assert.equal(job['runs-on'], 'ubuntu-24.04', `${filename}:${name} must not drift with ubuntu-latest`);
+      checked++;
+    }
+  }
+  assert(checked >= 3, 'Pages shards, standalone and exact-data browser consumers are covered');
+});
+
 test('path policy preserves risky changes, unions groups and defaults unknown files to full', () => {
   assert.equal(plan(['docs/browser-tests.md', 'README.md']).code, false);
   assert.equal(plan(['src/css/main.css']).groups, 'core,ui');
