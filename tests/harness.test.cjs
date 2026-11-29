@@ -218,8 +218,10 @@ test('native discovery preserves coverage and each browser shard partitions it e
   const catalogueChromium = ['catalogue benchmark completion', 'catalogue configured preview development'];
   for (const browser of ['chromium', 'firefox', 'webkit']) {
     const cases = all.filter(row => row.project === browser);
-    assert.equal(cases.length, 57);
-    assert.equal(cases.filter(row => row.title.includes('time scrubber')).length, 1);
+    assert.equal(cases.length, 58);
+    for (const renderer of ['pixi', 'three']) {
+      assert.equal(cases.filter(row => row.title.includes(`time scrubber previews, loading races and accessible controls (${renderer})`)).length, 1);
+    }
     assert.equal(cases.filter(row => row.title.includes('Three ')).length, 5);
     assert.equal(cases.filter(row => row.title.includes('Renderer switching ')).length, 22);
     for (const title of [...required, ...catalogue]) assert.equal(cases.filter(row => row.title.includes(title)).length, 1, `${browser}: ${title}`);

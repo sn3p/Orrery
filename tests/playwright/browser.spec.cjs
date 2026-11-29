@@ -18,9 +18,11 @@ test('first-visit introduction, playback hold and About', { tag: ['@core', '@ui'
 test('main playback and date controls', { tag: ['@core', '@ui'] }, async ({ check }) => {
   await check('timeline');
 });
-test('time scrubber previews, loading races and accessible controls', { tag: ['@core', '@ui', '@data', '@graphics'] }, async ({ check }) => {
-  await check('time-scrubber');
-});
+for (const renderer of ['pixi', 'three']) {
+  test(`time scrubber previews, loading races and accessible controls (${renderer})`, { tag: ['@core', '@ui', '@data', '@graphics'] }, async ({ check }) => {
+    await check('time-scrubber', { rendererIds: [renderer] });
+  });
+}
 test('raw App lifecycle, scene states and exact recovery', { tag: ['@graphics', '@extended'] }, async ({ check }) => {
   await check('unified', { application: 'unified' });
 });

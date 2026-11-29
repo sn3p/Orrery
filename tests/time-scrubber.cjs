@@ -4,14 +4,14 @@ const path = require('node:path');
 const START = 2451544.5, LATE = 2458847.5;
 
 // Isolated request interception: no HTTP listener, personal profile or images.
-async function run({ browser, name, output = '.context/time-scrubber', fixtureRoot }) {
+async function run({ browser, name, output = '.context/time-scrubber', fixtureRoot, rendererIds = ['pixi', 'three'] }) {
   if (!fixtureRoot) {
     fixtureRoot = path.join(output, 'fixture');
     require('./fixture-builds.cjs').copyPrepared('catalog', fixtureRoot);
   }
   const root = path.resolve(fixtureRoot);
   const report = [];
-  for (const renderer of ['pixi', 'three']) {
+  for (const renderer of rendererIds) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, hasTouch: true });
     const errors = [], requests = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -46,6 +46,10 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
         el.value = value; el.dispatchEvent(new Event('input', { bubbles: true }));
       }, value);
       const finish = () => slider.dispatchEvent('change');
+      const settleVisual = () => page.waitForFunction(() => {
+        const scrub = window.catalogTest.app.gui.timeline.scrubber;
+        return scrub.visualFrame == null && scrub.geometry?.width === scrub.input.getBoundingClientRect().width;
+      });
       const state = () => page.evaluate(() => {
         const app = window.catalogTest.app;
         return { jed: app.jed, scene: app.renderer.frameState.jed, count: app.asteroidsDiscovered,
@@ -81,10 +85,10 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       const hoverBounds = await slider.boundingBox();
       for (const x of [hoverBounds.x + 1, hoverBounds.x + hoverBounds.width - 1]) {
         await page.mouse.move(500, 200);
-        await page.waitForTimeout(30);
+        await settleVisual();
         await page.mouse.move(x, hoverBounds.y + 16);
         await page.waitForFunction(() => !document.getElementById('orrery-scrubber-target').hidden);
-        await page.waitForTimeout(50);
+        await settleVisual();
         const tipBounds = await tip.boundingBox();
         assert(tipBounds.x >= 0 && tipBounds.x + tipBounds.width <= 1280, 'Edge tooltip stays in viewport');
         assert.equal(await tip.evaluate(el => el.classList.contains('is-hover')), true);
@@ -95,10 +99,16 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       await page.mouse.move(500, 200);
       await page.waitForFunction(() => document.getElementById('orrery-scrubber-target').hidden);
       const initialURL = page.url();
-      await input(LATE);
-      assert.equal((await state()).speed, 0);
-      assert.equal(await slider.getAttribute('aria-valuetext'), '2019-12-30 UTC');
-      await input(START + 1);
+      // Both inputs belong to one rapid gesture. Automation round-trips and
+      // assertions between them can exceed the 160ms cold-load debounce on CI.
+      const rapid = await page.evaluate(({ late, start }) => {
+        const el = document.getElementById('orrery-scrubber');
+        el.value = late; el.dispatchEvent(new Event('input', { bubbles: true }));
+        const result = { speed: window.catalogTest.app.jedDelta, date: el.getAttribute('aria-valuetext') };
+        el.value = start + 1; el.dispatchEvent(new Event('input', { bubbles: true }));
+        return result;
+      }, { late: LATE, start: START });
+      assert.deepEqual(rapid, { speed: 0, date: '2019-12-30 UTC' });
       await page.waitForFunction(start => window.catalogTest.app.jed === start + 1, START);
       assert.equal(requests.length, 0, 'Passing over an uncached date does not download it');
       assert.equal(page.url(), initialURL, 'Previews do not write the share URL');
@@ -156,7 +166,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       await page.setViewportSize({ width: 1280, height: 800 });
       const failedRequests = requests.length;
       await input(LATE + 1);
-      await page.waitForTimeout(250);
+      await page.waitForFunction(() => window.catalogTest.app.gui.timeline.scrubber.previewDue);
       assert.equal(requests.length, failedRequests, 'Moving previews cannot revive exhausted reads');
       await input(START); await finish();
       await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
@@ -166,8 +176,10 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       // Slow cold load: old scene and count survive; cached reversal wins even
       // when the abandoned request completes later.
       const before = await state();
+      const coldRequest = page.waitForRequest(/chunks\/000002\.json$/);
       await input(LATE);
-      await page.waitForFunction(() => !!window.catalogTest.app.catalogLoader.request);
+      await coldRequest;
+      await page.evaluate(() => { window.scrubAbandoned = window.catalogTest.app.catalogLoader.request.done; });
       assert.equal((await state()).jed, before.jed);
       assert.equal((await state()).scene, before.scene);
       assert.equal((await state()).hud, before.hud);
@@ -176,7 +188,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       await finish();
       await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
       release(); block = false;
-      await page.waitForTimeout(100);
+      await page.evaluate(() => window.scrubAbandoned);
       assert.equal((await state()).jed, START);
       assert.equal((await state()).count, 4);
       await input(LATE); await finish();
@@ -207,20 +219,23 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       assert.equal((await state()).active, false);
       assert.equal((await state()).speed, 0);
 
-      // An external seek cancels only the old intent. If touch input continues
-      // before release, pointerup must finalize it without relying on change
-      // (native WebKit touch does not emit change in this sequence).
+      // Exercise the exact touch-event boundary: cancelled intent, continued
+      // input, pointerup without change. Native track taps do not emit input in
+      // every engine, so they cannot reliably set up this regression. Native
+      // keyboard, mouse and touch activation remain covered above.
       await page.waitForFunction(() => !window.catalogTest.app.pendingSeek);
       await page.evaluate(start => {
         const app = window.catalogTest.app, el = document.getElementById('orrery-scrubber');
         app.jed = start;
-        el.addEventListener('input', () => {
-          app.jed = start;
-          el.value = start + 10;
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-        }, { once: true });
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 7, pointerType: 'touch' }));
+        el.value = start + 1;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        app.jed = start; // External seek cancels intent while the pointer is held.
+        el.value = start + 10;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 7, pointerType: 'touch' }));
+        if (app.gui.timeline.scrubber.active) throw Error('Continued touch did not settle on pointerup');
       }, START);
-      await page.touchscreen.tap(bounds.x + bounds.width * 0.75, bounds.y + bounds.height / 2);
       await page.waitForFunction(start => window.catalogTest.app.jed === start + 10, START);
       assert.equal((await state()).active, false, 'Continued touch settles on release after cancellation');
       assert.equal(new URL(page.url()).searchParams.get('date'), '2000-01-11');
@@ -239,7 +254,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       for (const viewport of [{ width: 320, height: 240 }, { width: 320, height: 568 }, { width: 375, height: 667 }, { width: 768, height: 400 }, { width: 1280, height: 800 }]) {
         await page.setViewportSize(viewport);
         await input(START + 10);
-        await page.waitForTimeout(60);
+        await settleVisual();
         const layout = await page.evaluate(() => {
           const box = id => {
             const r = document.querySelector(id).getBoundingClientRect();
@@ -282,7 +297,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       }, rows);
       const bundledBefore = await state();
       await input(START + 30);
-      await page.waitForTimeout(300);
+      await page.waitForFunction(() => window.catalogTest.app.gui.timeline.scrubber.previewDue);
       await input(START + 31); await input(START + 32);
       assert.equal((await state()).jed, bundledBefore.jed, 'Queued bundled dates must not reach the HUD before drawing');
       await page.evaluate(() => {
@@ -328,7 +343,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
     } finally { release(); await page.close(); }
   }
   fs.mkdirSync(output, { recursive: true });
-  fs.writeFileSync(path.join(output, `${name}-scrubber.json`), JSON.stringify(report, null, 2));
+  fs.writeFileSync(path.join(output, `${name}-${rendererIds.join("-")}-scrubber.json`), JSON.stringify(report, null, 2));
   return report;
 }
 module.exports = { run };
