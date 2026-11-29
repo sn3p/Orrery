@@ -5,6 +5,19 @@ const { spawn, execFileSync } = require("node:child_process");
 const webpack = require("webpack");
 const config = require("./webpack-fixture.cjs");
 
+// webpack-cli writes JSON stats only after compilation and asset emission.
+// A file may briefly contain partial JSON while that report is being written.
+function completedBuild(filename, previousHash) {
+  let stats;
+  try { stats = JSON.parse(fs.readFileSync(filename, "utf8")); }
+  catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
+  }
+  assert.equal(stats.errorsCount, 0, JSON.stringify(stats.errors));
+  return stats.hash && stats.hash !== previousHash ? stats : null;
+}
+
 (async () => {
   const directory = path.resolve(".context/build-test");
   fs.mkdirSync(directory, { recursive: true });
@@ -45,9 +58,11 @@ const config = require("./webpack-fixture.cjs");
   const output = path.join(directory, "watch");
   fs.rmSync(output, { recursive: true, force: true });
   const wrapper = path.join(directory, "webpack.cjs");
+  const watchStats = path.join(directory, "watch-stats.json");
+  fs.rmSync(watchStats, { force: true });
   fs.writeFileSync(wrapper, `const base = require(${JSON.stringify(path.resolve("tests/webpack-fixture.cjs"))});\n`
-    + `module.exports = { ...base, entry: ${JSON.stringify(entry)}, output: { ...base.output, path: ${JSON.stringify(output)} }, stats: "errors-only" };\n`);
-  const child = spawn(process.execPath, [require.resolve("webpack-cli/bin/cli.js"), "--mode", "development", "--watch", "--config", wrapper], {
+    + `module.exports = { ...base, entry: ${JSON.stringify(entry)}, output: { ...base.output, path: ${JSON.stringify(output)} }, stats: { all: false, hash: true, errors: true, errorsCount: true } };\n`);
+  const child = spawn(process.execPath, [require.resolve("webpack-cli/bin/cli.js"), "--mode", "development", "--watch", "--config", wrapper, "--json", watchStats], {
     env: { ...process.env, NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true,
   });
   let log = "";
@@ -60,17 +75,27 @@ const config = require("./webpack-fixture.cjs");
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
+  let watchHash;
+  const waitForCompilation = async () => {
+    let stats;
+    await until(() => (stats = completedBuild(watchStats, watchHash)));
+    watchHash = stats.hash;
+  };
   const contains = (filename, text) => fs.existsSync(path.join(output, filename))
     && fs.readFileSync(path.join(output, filename), "utf8").includes(text);
   try {
-    await until(() => contains("bundle.js", "initial") && contains("main.css", "rgb(255, 0, 0)"));
+    await waitForCompilation();
+    assert(contains("bundle.js", "initial") && contains("main.css", "rgb(255, 0, 0)"));
     fs.writeFileSync(entry, 'import "./probe.css";\nimport jsonURL from "./probe.json";\nwindow.jsonURL = jsonURL;\nwindow.buildProbe = "watch edit";\n');
-    await until(() => contains("bundle.js", "watch edit"));
+    await waitForCompilation();
+    assert(contains("bundle.js", "watch edit"));
     fs.writeFileSync(css, '.build-probe {\n  color: rgb(0, 255, 0);\n  padding: 0px 0px 0px 0px;\n}\n');
-    await until(() => contains("main.css", "rgb(0, 255, 0)"));
+    await waitForCompilation();
+    assert(contains("main.css", "rgb(0, 255, 0)"));
     assert(contains("main.css", "0px 0px 0px 0px"), "Watch keeps CSS readable after rebuild");
     fs.writeFileSync(json, '[ { "value": 2 } ]\n');
-    await until(() => contains("data/probe.json", '"value": 2'));
+    await waitForCompilation();
+    assert(contains("data/probe.json", '"value": 2'));
     assert.equal(fs.readFileSync(path.join(output, "data/probe.json"), "utf8"), fs.readFileSync(json, "utf8"));
     assert(contains("bundle.js", "eval("), "Watch keeps webpack development output after rebuild");
   } finally {
@@ -103,7 +128,30 @@ const config = require("./webpack-fixture.cjs");
     assert.deepEqual(fs.readFileSync(path.join("dist/assets", name)), bytes, "Current cached chunk retained: " + name); };
   const watchEntry = path.join(directory, "promoted-watch.js");
   fs.writeFileSync(watchEntry, 'import ' + JSON.stringify(path.resolve("src/unified/index.js")) + '; window.promotionWatchFirst = true;');
-  const promotedWatch = spawn("npm", ["run", "watch", "--", "--entry", watchEntry], {
+  const promotedStats = path.join(directory, "promoted-stats.json");
+  fs.rmSync(promotedStats, { force: true });
+  // Hold one real HTML write open to reproduce JS appearing before HTML is ready.
+  const holdHTML = path.join(directory, "hold-html");
+  fs.rmSync(holdHTML, { force: true });
+  const delayModule = path.join(directory, "delay-html.cjs");
+  fs.writeFileSync(delayModule, `
+    const fs = require('node:fs');
+    const write = fs.writeFile;
+    fs.writeFile = function(file, ...args) {
+      if (file !== ${JSON.stringify(path.resolve("dist/index.html"))} || !fs.existsSync(${JSON.stringify(holdHTML)})) {
+        return write.call(this, file, ...args);
+      }
+      const callback = args.at(-1);
+      write.call(this, file, '', error => {
+        if (error) return callback(error);
+        const release = () => fs.existsSync(${JSON.stringify(holdHTML)})
+          ? setTimeout(release, 10) : write.call(fs, file, ...args);
+        release();
+      });
+    };
+  `);
+  const promotedWatch = spawn("npm", ["run", "watch", "--", "--entry", watchEntry, "--json", promotedStats], {
+    env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --require=${JSON.stringify(delayModule)}` },
     stdio: ["ignore", "pipe", "pipe"], detached: true,
   });
   let promotedLog = "";
@@ -117,19 +165,32 @@ const config = require("./webpack-fixture.cjs");
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
-  const waitForWatch = marker => untilWatched(() => {
+  const emittedMarker = marker => {
     const assets = fs.existsSync("dist/assets") ? fs.readdirSync("dist/assets").filter(name => name.endsWith(".js")) : [];
     return assets.some(name => fs.readFileSync(path.join("dist/assets", name), "utf8").includes(marker));
-  });
+  };
+  let promotedHash;
+  const waitForWatch = async () => {
+    let stats;
+    await untilWatched(() => (stats = completedBuild(promotedStats, promotedHash)));
+    promotedHash = stats.hash;
+  };
   const favicon = path.resolve("src/unified/favicon.svg");
   let faviconBytes = null;
   try {
-    await waitForWatch('promotionWatchFirst');
+    await waitForWatch();
+    assert(emittedMarker('promotionWatchFirst'));
     assertRetained();
     assertRootAssets();
     assert.equal(fs.readFileSync(retainedPin, "utf8"), "retained configured data");
+    fs.writeFileSync(holdHTML, 'hold');
     fs.appendFileSync(watchEntry, '\nwindow.promotionWatchSecond = true;');
-    await waitForWatch('promotionWatchSecond');
+    await untilWatched(() => emittedMarker('promotionWatchSecond') && fs.readFileSync('dist/index.html', 'utf8') === '');
+    assert.throws(assertRetained, /Orrery/, 'The former JS-marker wait reaches incomplete HTML');
+    assert.equal(completedBuild(promotedStats, promotedHash), null, 'No completed build while HTML is withheld');
+    fs.rmSync(holdHTML);
+    await waitForWatch();
+    assert(emittedMarker('promotionWatchSecond'));
     assertRetained();
     assertRootAssets();
     assert.equal(fs.readFileSync(retainedPin, "utf8"), "retained configured data");
@@ -139,13 +200,15 @@ const config = require("./webpack-fixture.cjs");
     // A favicon-only edit must reach the page; the HTML plugin's cache once kept the old icon.
     faviconBytes = fs.readFileSync(favicon);
     fs.writeFileSync(favicon, Buffer.concat([faviconBytes, Buffer.from("<!-- watch probe -->\n")]));
-    await untilWatched(() => {
+    await waitForWatch();
+    {
       const href = fs.readFileSync("dist/index.html", "utf8").match(/href="(assets\/favicon\.[a-f0-9]+\.svg)"/)?.[1];
-      return href && fs.existsSync(path.join("dist", href))
-        && fs.readFileSync(path.join("dist", href), "utf8").includes("watch probe");
-    });
+      assert(href && fs.existsSync(path.join("dist", href))
+        && fs.readFileSync(path.join("dist", href), "utf8").includes("watch probe"));
+    }
     assertRetained();
   } finally {
+    fs.rmSync(holdHTML, { force: true });
     if (faviconBytes) fs.writeFileSync(favicon, faviconBytes);
     process.kill(-promotedWatch.pid, "SIGTERM"); await watchExit;
     fs.rmSync(retainedPin, { force: true });
