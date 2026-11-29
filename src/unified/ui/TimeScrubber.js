@@ -49,6 +49,7 @@ export default class TimeScrubber {
     if (this.active || this.destroyed) return;
     this.active = true;
     this.target = this.app.requestedJed ?? this.app.jed;
+    this.resumeSpeed = this.app.jedDelta;
     this.app.jedDelta = 0;
     this.queueVisual();
   }
@@ -62,7 +63,7 @@ export default class TimeScrubber {
   onPointerEnd = event => {
     if (event.pointerId !== this.pointerId) return;
     this.pointerId = null;
-    this.finish();
+    this.finish({ resume: event.type !== "pointercancel" });
   };
   onKeyDown = event => {
     if (navigationKey(event.key)) { this.keyHeld = true; this.begin(); }
@@ -74,7 +75,7 @@ export default class TimeScrubber {
   onFinish = () => {
     this.pointerId = null;
     this.keyHeld = false;
-    this.finish();
+    this.finish({ resume: false });
     this.hoverClientX = null;
     this.queueVisual();
   };
@@ -126,11 +127,9 @@ export default class TimeScrubber {
       this.visualHover = hover;
     }
     if (this.guide.style.left !== `${tipX}px`) this.guide.style.left = `${tipX}px`;
-    const flip = tipX + 7 + (this.labelWidth ?? 130) > width;
-    // Anchor the near edge, so a date-width change cannot flash off-screen.
-    const left = flip ? "auto" : `${tipX + 7}px`, right = flip ? `${width - tipX + 7}px` : "auto";
+    const labelWidth = this.labelWidth ?? 130;
+    const left = `${Math.max(0, Math.min(width - labelWidth, tipX - labelWidth / 2))}px`;
     if (this.label.style.left !== left) this.label.style.left = left;
-    if (this.label.style.right !== right) this.label.style.right = right;
   }
 
   onInput = () => {
@@ -165,11 +164,13 @@ export default class TimeScrubber {
     this.interval = Math.min(250, Math.max(16, milliseconds * 2, this.interval * 0.8));
   }
 
-  finish() {
+  finish({ resume = true } = {}) {
     if (!this.active || this.destroyed) return;
     const target = this.target;
+    const speed = this.resumeSpeed;
     this.cancel();
     this.app.seekJed(target, { scrub: true });
+    if (resume && speed) this.app.jedDelta = speed;
     // A preview may already have committed this exact date. Still request the
     // final frame so deferred comet-window acquisition can follow the release.
     this.app.requestRender();
@@ -181,6 +182,7 @@ export default class TimeScrubber {
     this.timer = null;
     const wasActive = this.active;
     this.active = false;
+    this.resumeSpeed = 0;
     // Cancel the seek intent, not the physical gesture. Continued native input
     // must still be finalized by pointerup (WebKit touch need not emit change).
     this.previewDue = false;

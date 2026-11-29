@@ -83,7 +83,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       const hoverBefore = await state(), hoverRequests = requests.length;
       const tip = page.locator('#orrery-scrubber-target');
       const hoverBounds = await slider.boundingBox();
-      for (const x of [hoverBounds.x + 1, hoverBounds.x + hoverBounds.width - 1]) {
+      for (const x of [hoverBounds.x + 1, hoverBounds.x + hoverBounds.width / 2, hoverBounds.x + hoverBounds.width - 1]) {
         await page.mouse.move(500, 200);
         await settleVisual();
         await page.mouse.move(x, hoverBounds.y + 16);
@@ -91,7 +91,11 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
         await settleVisual();
         const tipBounds = await tip.boundingBox();
         assert(tipBounds.x >= 0 && tipBounds.x + tipBounds.width <= 1280, 'Edge tooltip stays in viewport');
+        assert(tipBounds.y + tipBounds.height <= hoverBounds.y + 8, 'Hover tooltip sits above the timeline');
         assert.equal(await tip.evaluate(el => el.classList.contains('is-hover')), true);
+        if (x === hoverBounds.x + hoverBounds.width / 2) {
+          assert(Math.abs(tipBounds.x + tipBounds.width / 2 - x) <= 1, 'Tooltip is centered over the hover position');
+        }
       }
       assert.equal((await state()).jed, hoverBefore.jed);
       assert.equal((await state()).speed, hoverBefore.speed);
@@ -113,8 +117,14 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       assert.equal(requests.length, 0, 'Passing over an uncached date does not download it');
       assert.equal(page.url(), initialURL, 'Previews do not write the share URL');
       assert.equal((await state()).scene, START + 1);
-      await finish();
-      assert.equal((await state()).speed, 0);
+      const releasedSpeed = await page.evaluate(() => {
+        const app = window.catalogTest.app;
+        document.getElementById('orrery-scrubber').dispatchEvent(new Event('change', { bubbles: true }));
+        const speed = app.jedDelta;
+        app.jedDelta = 0; // Freeze in this task, before playback can advance.
+        return speed;
+      });
+      assert.equal(releasedSpeed, -1.5, 'Release resumes the original reverse speed');
       assert.equal(new URL(page.url()).searchParams.get('date'), '2000-01-02');
       assert.equal(await page.locator('#orrery-playback').getAttribute('aria-label'), 'Resume reverse playback');
 
@@ -177,13 +187,24 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       // when the abandoned request completes later.
       const before = await state();
       const coldRequest = page.waitForRequest(/chunks\/000002\.json$/);
-      await input(LATE);
+      await page.evaluate(late => {
+        const app = window.catalogTest.app, el = document.getElementById('orrery-scrubber');
+        app.jedDelta = 1.5;
+        el.value = late; el.dispatchEvent(new Event('input', { bubbles: true }));
+      }, LATE);
       await coldRequest;
       await page.evaluate(() => { window.scrubAbandoned = window.catalogTest.app.catalogLoader.request.done; });
       assert.equal((await state()).jed, before.jed);
       assert.equal((await state()).scene, before.scene);
       assert.equal((await state()).hud, before.hud);
       assert.match(await page.locator('#orrery-status').textContent(), /Buffering/);
+      await finish();
+      assert.equal((await state()).speed, 1.5, 'Cold release restores playback intent');
+      await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+      assert.equal((await state()).jed, before.jed, 'Resuming cannot advance the retained date while loading');
+      assert.equal((await state()).scene, before.scene);
+      assert.equal((await state()).hud, before.hud);
+      await page.evaluate(() => { window.catalogTest.app.jedDelta = 0; });
       await input(START);
       await finish();
       await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
@@ -267,6 +288,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
         assert(layout.slider.height >= 32 && layout.slider.width > 200);
         for (const box of [layout.slider, layout.label, layout.readouts]) assert(box.x >= 0 && box.right <= layout.width && box.y >= 0 && box.bottom <= layout.height);
         assert(layout.readouts.bottom <= layout.slider.y, 'Timeline sits below controls');
+        assert(layout.label.bottom <= layout.slider.y + 8, 'Active tooltip sits above the timeline');
         assert.equal(layout.slider.width, layout.width - 16, 'Timeline spans the footer');
         assert.equal(layout.slider.bottom, layout.height, 'Hit area reaches the bottom edge');
         await finish();
@@ -314,7 +336,53 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
 
       await require('./time-scrubber-rendering.cjs').run(page);
 
-      // Real-time preference survives a scrub to today, without resuming.
+      // Manual frames make playback restoration assertions independent of CPU
+      // and automation speed. Exercise real DOM handlers and App setters.
+      await page.evaluate(start => {
+        const app = window.catalogTest.app, el = document.getElementById('orrery-scrubber');
+        const scrub = app.gui.timeline.scrubber;
+        const input = () => { el.value = start + 20; el.dispatchEvent(new Event('input', { bubbles: true })); };
+        const pointer = type => el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 19, pointerType: 'touch' }));
+        const key = type => el.dispatchEvent(new KeyboardEvent(type, { bubbles: true, key: 'ArrowRight' }));
+        for (const speed of [0, 1.5, -2]) {
+          for (const mode of ['pointer', 'keyboard', 'change']) {
+            app.jedDelta = speed;
+            if (mode === 'pointer') pointer('pointerdown');
+            if (mode === 'keyboard') key('keydown');
+            input(); input();
+            if (app.jedDelta !== 0) throw Error('Scrubbing did not pause');
+            if (mode === 'pointer') pointer('pointerup');
+            else if (mode === 'keyboard') key('keyup');
+            else el.dispatchEvent(new Event('change', { bubbles: true }));
+            if (app.jedDelta !== speed || scrub.active) throw Error(`${mode} did not restore ${speed}`);
+            app.renderFrame();
+          }
+        }
+        for (const ending of ['pointercancel', 'blur', 'external', 'speed']) {
+          app.jedDelta = 2;
+          pointer('pointerdown'); input();
+          if (ending === 'pointercancel') pointer('pointercancel');
+          if (ending === 'blur') window.dispatchEvent(new Event('blur'));
+          if (ending === 'external') { app.jed = start; pointer('pointerup'); }
+          if (ending === 'speed') { app.jedDelta = -3; pointer('pointerup'); }
+          if (app.jedDelta !== (ending === 'speed' ? -3 : 0)) throw Error(`Stale resume after ${ending}`);
+          if (scrub.active) throw Error(`Gesture left active after ${ending}`);
+          app.renderFrame();
+        }
+        app.jedDelta = 0;
+      }, START);
+
+      // Native keyboard release restores playback too, without relying on
+      // wall time to observe the release before the next simulation frame.
+      await slider.focus();
+      await page.evaluate(() => { window.catalogTest.app.jedDelta = -2; });
+      await page.keyboard.down('ArrowRight');
+      assert.equal((await state()).speed, 0);
+      await page.keyboard.up('ArrowRight');
+      assert.equal((await state()).speed, -2);
+      await page.evaluate(() => { window.catalogTest.app.jedDelta = 0; });
+
+      // A paused scrub preserves the real-time preference without resuming.
       await page.evaluate(() => {
         const app = window.catalogTest.app;
         app.holdAtPresent = true;
@@ -324,6 +392,13 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
         el.dispatchEvent(new Event('change', { bubbles: true }));
         app.renderFrame();
         if (!app.holdAtPresent || app.jedDelta !== 0) throw Error('Scrub changed real-time preference or resumed');
+        app.jedDelta = 1.5;
+        el.value = el.max;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        app.renderFrame();
+        if (!app.holdAtPresent || app.jedDelta !== 1.5) throw Error('Playing scrub lost real-time preference or speed');
+        app.jedDelta = 0;
       });
       await input(START + 35);
       await page.evaluate(() => {

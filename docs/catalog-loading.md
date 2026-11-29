@@ -185,10 +185,15 @@ remain unverified.
 
 The full-width slider sits below the footer readouts, with a thin track/playhead
 and a 32px native input hit area. Hover shows the date under the pointer without
-seeking; focus and dragging show the requested date. The tooltip flips at the
-edges without reserving a label row. The legend wraps only when space requires it;
+seeking; focus and dragging show the requested date. The tooltip sits above the
+timeline, centered on the thumb or hover position and clamped inside the edges
+without reserving a label row. The legend wraps only when space requires it;
 loading feedback has its own row on narrow screens and reserved space on desktop.
-The slider pauses playback, previews dates while dragging, and stays paused on release. Arrow keys step by a UTC day; Home/End use the current bounds.
+The slider pauses playback and previews dates while dragging. Release restores the
+previous signed speed if it was playing; a paused scrub stays paused. Interrupted
+gestures (pointer cancellation, blur or hiding the page) settle paused. External
+seeks cancel the old resume intent; explicit speed changes take precedence.
+Arrow keys step by a UTC day; Home/End use the current bounds.
 The date dialog remains available for precise entry. Bounds start at the configured
 beginning and today, expand for an explicitly chosen outside date, and stay fixed
 during a gesture. Scrubbing preserves the real-time preference and signed resume speed.

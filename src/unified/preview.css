@@ -139,7 +139,8 @@
 #orrery-scrubber::-moz-range-thumb { width: 12px; height: 32px; border: 0; }
 #orrery-scrubber-target {
   position: absolute;
-  top: 7px;
+  bottom: calc(100% - 8px);
+  z-index: 1;
   left: 0;
   padding: 1px 6px;
   border: 1px solid #444;

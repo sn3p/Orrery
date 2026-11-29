@@ -219,7 +219,7 @@ export default class App {
   set jedDelta(value) {
     if (this.destroyed || Object.is(value, this._jedDelta)) return;
     if (!Number.isFinite(value)) throw new Error("Invalid playback speed.");
-    if (value !== 0) this.gui?.timeline?.scrubber?.finish();
+    if (value !== 0) this.gui?.timeline?.scrubber?.finish({ resume: false });
     const wasPlaying = this.isPlaying;
     this._jedDelta = value;
     // Reverse leaves the wall clock. Forward play catches the present again.
