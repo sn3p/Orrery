@@ -395,8 +395,12 @@ export default class App {
     if (this.destroyed || this.cometAcquisition.closed) return;
     const revision = ++this.cometSelectionRevision;
     const acquisition = this.cometAcquisition;
-    if (!this.cometsShown) return acquisition.suspend(this.cometIds);
-    const generation = acquisition.generation;
+    if (!this.cometsShown) {
+      this.pendingCometRetry = null;
+      return acquisition.suspend(this.cometIds);
+    }
+    const generation = acquisition.generation, seekGeneration = this.seekGeneration;
+    if (retry) this.pendingCometRetry = { generation, selection: this.cometSelection.ids };
     if (!acquisition.current) {
       this.cometDiscoveryState = 'loading';
       this.applyCometOptions();
@@ -412,8 +416,20 @@ export default class App {
         this.cometSelectionNotice = this.cometSelection.missingNotice(this.cometCatalogue);
       }
       this.cometDiscoveryState = 'ready';
+      // Source discovery may finish during an uncommitted seek. Keep its
+      // catalogue available, but never pair the old scene date with a new token.
+      if (source.getObject && (this.pendingSeek || this.scrubDeferred || this.gui?.timeline?.scrubber?.active)) {
+        this.applyCometOptions();
+        return;
+      }
+      // The latest seek may have drawn before source discovery finished. Start
+      // fresh selection now; paused playback need not produce another frame.
+      if (seekGeneration !== this.seekGeneration) return this.acquireComets(retry);
+      const pendingRetry = this.pendingCometRetry;
+      retry ||= pendingRetry?.generation === generation && pendingRetry.selection === this.cometSelection.ids;
+      this.pendingCometRetry = null;
       return acquisition.select(this.cometIds, retry, { jed: this.jed, catalogue: this.cometCatalogue,
-        seekGeneration: this.seekGeneration });
+        seekGeneration });
     } catch {
       if (this.destroyed || revision !== this.cometSelectionRevision || generation !== acquisition.generation) return;
       this.cometDiscoveryState = 'error';
@@ -1061,7 +1077,7 @@ export default class App {
       this.renderStatus();
     }
     if (committed && this.catalogue) this.hasCommittedReadouts = true;
-    if (committed && !deferred && !this.gui?.timeline?.scrubber?.active && this.cometsShown && this.cometAcquisition.current?.getObject) {
+    if (committed && !deferred && !this.pendingSeek && !this.gui?.timeline?.scrubber?.active && this.cometsShown && this.cometAcquisition.current?.getObject) {
       const key = `${this.cometAcquisition.generation}:${this.seekGeneration}:${Math.floor(this.jed / COMET_WINDOW_BUCKET_DAYS)}`;
       if (this.cometWindowKey !== key) { this.cometWindowKey = key; void this.acquireComets(); }
     }
@@ -1084,13 +1100,22 @@ export default class App {
       return;
     }
     if (this.appliedPixelRatio !== this.effectivePixelRatio || this.nativePixelRatio !== (window.devicePixelRatio || 1)) this.resize({ render: false });
-    if (this.scrubDeferred) {
+    if (this.scrubDeferred || this.catalogOpening) {
+      // A bundled direct seek can change App.jed before its first draw. Repaint
+      // the renderer's committed date, never that superseded intermediate date.
+      const previous = this.pendingBundled?.previous ?? this.renderer.frameState;
+      if (previous) {
+        this._jed = previous.jed;
+        this.elapsed = previous.elapsed;
+      }
       this.resetClock();
-      this.renderer.captureFrame(this.frameState);
-      this.renderer.update(this.frameState);
-      return true;
+      if (this.scrubDeferred) {
+        this.renderer.captureFrame(this.frameState);
+        this.renderer.update(this.frameState);
+        return true;
+      }
+      return;
     }
-    if (this.catalogOpening) { this.resetClock(); return; }
     const loader = this.catalogLoader;
     const wasWaiting = this.catalogWaiting;
     if (wasWaiting) this.resetClock();

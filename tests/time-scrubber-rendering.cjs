@@ -12,7 +12,7 @@ async function run(page) {
     const app = window.catalogTest.app, scrubber = app.gui.timeline.scrubber;
     const render = app.renderer.render, didRender = scrubber.didRender;
     window.scrubRendering = { draws: 0, samples: 0, jed: app.jed,
-      count: app.asteroidsDiscovered, date: document.getElementById('orrery-date').textContent,
+      count: app.asteroidsDiscovered, elapsed: app.elapsed, date: document.getElementById('orrery-date').textContent,
       restore() { app.renderer.render = render; scrubber.didRender = didRender; } };
     app.renderer.render = function (...args) {
       window.scrubRendering.draws++;
@@ -22,7 +22,9 @@ async function run(page) {
       window.scrubRendering.samples++;
       return didRender.apply(this, args);
     };
-    app.seekJed(app.jed + 10, { scrub: true, defer: true, share: false });
+    const committedJed = app.jed;
+    app.jed = committedJed + 5; // Direct bundled seek has not drawn yet.
+    app.seekJed(committedJed + 10, { scrub: true, defer: true, share: false });
     if (app.cometAcquisition.seekGeneration !== app.seekGeneration) {
       throw Error('Deferred date intent did not immediately invalidate obsolete comet completions');
     }
@@ -32,14 +34,15 @@ async function run(page) {
       const app = window.catalogTest.app, probe = window.scrubRendering;
       const before = probe.draws;
       app.renderFrame();
-      return { draws: probe.draws - before, jed: app.jed, scene: app.renderer.frameState.jed,
+      return { draws: probe.draws - before, jed: app.jed, elapsed: app.elapsed, scene: app.renderer.frameState.jed,
         pending: app.requestedJed, count: app.asteroidsDiscovered,
         hud: document.getElementById('orrery-date').textContent, samples: probe.samples,
-        originalJed: probe.jed, originalCount: probe.count, originalDate: probe.date };
+        originalJed: probe.jed, originalElapsed: probe.elapsed, originalCount: probe.count, originalDate: probe.date };
     });
     assert(state.draws > 0, `${label} repaints the committed scene during deferred input`);
     assert.equal(state.jed, state.originalJed);
     assert.equal(state.scene, state.originalJed);
+    assert.equal(state.elapsed, state.originalElapsed);
     assert.equal(state.pending, state.originalJed + 10);
     assert.equal(state.count, state.originalCount);
     assert.equal(state.hud, state.originalDate);
@@ -76,21 +79,47 @@ async function run(page) {
     try {
       const request = page.waitForRequest(url);
       await page.evaluate(url => {
+        const app = window.catalogTest.app;
         window.scrubRendering.samples = 0;
-        window.scrubOpening = window.catalogTest.app.loadCatalog(null, { latest: url });
+        window.scrubOpeningPrevious = { ...app.renderer.frameState, date: document.getElementById('orrery-date').textContent };
+        app.jed = app.jed + 7; // Opening can interrupt a direct seek before draw.
+        window.scrubOpening = app.loadCatalog(null, { latest: url });
       }, url);
       await request;
-      const result = await page.evaluate(() => {
-        const app = window.catalogTest.app, jed = app.jed;
-        app.seekJed(jed + 20, { scrub: true });
+      const interrupted = await page.evaluate(() => {
+        const app = window.catalogTest.app, previous = window.scrubOpeningPrevious;
         app.renderFrame();
-        return { jed, drawnJed: app.renderer.frameState.jed, currentJed: app.jed,
-          requested: app.pendingSeek?.target, samples: window.scrubRendering.samples };
+        return { previous, jed: app.jed, scene: app.renderer.frameState.jed, elapsed: app.elapsed,
+          count: app.asteroidsDiscovered, date: document.getElementById('orrery-date').textContent,
+          target: app.pendingSeek?.target, samples: window.scrubRendering.samples };
+      });
+      assert.equal(interrupted.jed, interrupted.previous.jed);
+      assert.equal(interrupted.scene, interrupted.previous.jed);
+      assert.equal(interrupted.elapsed, interrupted.previous.elapsed);
+      assert.equal(interrupted.count, interrupted.previous.count);
+      assert.equal(interrupted.date, interrupted.previous.date);
+      assert.equal(interrupted.target, interrupted.previous.jed + 7, 'Undrawn direct seek stays pending during catalogue opening');
+      assert.equal(interrupted.samples, 0);
+      const result = await page.evaluate(() => {
+        const app = window.catalogTest.app, jed = app.jed, acquisition = app.cometAcquisition;
+        const previous = { acquire: app.acquireComets, current: acquisition.current, shown: app._cometsShown };
+        let acquisitions = 0;
+        try {
+          app._cometsShown = true; acquisition.current = { getObject() {} };
+          app.acquireComets = () => { acquisitions++; };
+          app.seekJed(jed + 20, { scrub: true });
+          app.renderFrame();
+          return { jed, drawnJed: app.renderer.frameState.jed, currentJed: app.jed,
+            requested: app.pendingSeek?.target, samples: window.scrubRendering.samples, acquisitions };
+        } finally {
+          app.acquireComets = previous.acquire; acquisition.current = previous.current; app._cometsShown = previous.shown;
+        }
       });
       assert.equal(result.drawnJed, result.jed);
       assert.equal(result.currentJed, result.jed);
       assert.equal(result.requested, result.jed + 20);
       assert.equal(result.samples, 0, 'Bundled scene receipts during catalogue opening do not time the pending target');
+      assert.equal(result.acquisitions, 0, 'A retained-scene receipt cannot acquire comets for an uncommitted seek');
     } finally {
       const rows = JSON.parse(fs.readFileSync('tests/fixtures/consumer-v1/ties/full/catalog.json'));
       await page.evaluate(rows => window.catalogTest.app.setAsteroids(rows), rows);
