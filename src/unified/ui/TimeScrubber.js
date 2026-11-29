@@ -71,11 +71,17 @@ export default class TimeScrubber {
     if (navigationKey(event.key)) { this.keyHeld = false; this.finish(); }
   };
   onChange = () => { if (this.pointerId == null && !this.keyHeld) this.finish(); };
-  onFinish = () => { this.finish(); this.hoverClientX = null; this.queueVisual(); };
-  onVisibility = () => { if (document.hidden) this.finish(); };
+  onFinish = () => {
+    this.pointerId = null;
+    this.keyHeld = false;
+    this.finish();
+    this.hoverClientX = null;
+    this.queueVisual();
+  };
+  onVisibility = () => { if (document.hidden) this.onFinish(); };
 
   onHover = event => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType !== "mouse" || this.hoverClientX === event.clientX) return;
     this.hoverClientX = event.clientX;
     this.queueVisual();
   };
@@ -97,23 +103,34 @@ export default class TimeScrubber {
     const min = Number(this.input.min), max = Number(this.input.max);
     const fraction = (Number(this.input.value) - min) / (max - min || 1);
     const x = 6 + fraction * Math.max(0, width - 12);
-    this.row.style.setProperty("--scrubber-x", `${x}px`);
-    this.row.classList.toggle("is-active", this.active);
+    if (this.visualX !== x) {
+      this.row.style.setProperty("--scrubber-x", `${x}px`);
+      this.visualX = x;
+    }
+    if (this.visualActive !== this.active) {
+      this.row.classList.toggle("is-active", this.active);
+      this.visualActive = this.active;
+    }
     const focused = this.input.matches(":focus-visible");
     const hover = !this.active && !focused && this.hoverClientX != null;
-    this.label.hidden = !this.active && !focused && !hover;
-    this.guide.hidden = !hover;
+    const hidden = !this.active && !focused && !hover;
+    if (this.label.hidden !== hidden) this.label.hidden = hidden;
+    if (this.guide.hidden !== !hover) this.guide.hidden = !hover;
     if (this.label.hidden) return;
     const tipX = hover ? Math.max(6, Math.min(width - 6, this.hoverClientX - this.geometry.left)) : x;
     const target = hover ? min + Math.round((tipX - 6) / Math.max(1, width - 12) * (max - min)) : Number(this.input.value);
     const text = formatIsoDay(target);
     if (this.label.textContent !== text) this.label.textContent = text;
-    this.label.classList.toggle("is-hover", hover);
-    this.guide.style.left = `${tipX}px`;
+    if (this.visualHover !== hover) {
+      this.label.classList.toggle("is-hover", hover);
+      this.visualHover = hover;
+    }
+    if (this.guide.style.left !== `${tipX}px`) this.guide.style.left = `${tipX}px`;
     const flip = tipX + 7 + (this.labelWidth ?? 130) > width;
     // Anchor the near edge, so a date-width change cannot flash off-screen.
-    this.label.style.left = flip ? "auto" : `${tipX + 7}px`;
-    this.label.style.right = flip ? `${width - tipX + 7}px` : "auto";
+    const left = flip ? "auto" : `${tipX + 7}px`, right = flip ? `${width - tipX + 7}px` : "auto";
+    if (this.label.style.left !== left) this.label.style.left = left;
+    if (this.label.style.right !== right) this.label.style.right = right;
   }
 
   onInput = () => {
@@ -162,17 +179,19 @@ export default class TimeScrubber {
   cancel() {
     clearTimeout(this.timer);
     this.timer = null;
+    const wasActive = this.active;
     this.active = false;
-    this.pointerId = null;
-    this.keyHeld = false;
+    // Cancel the seek intent, not the physical gesture. Continued native input
+    // must still be finalized by pointerup (WebKit touch need not emit change).
     this.previewDue = false;
-    this.queueVisual();
+    if (wasActive) this.queueVisual();
     // seekJed owns scrubDeferred: clearing it here would lose the final flush.
   }
 
   update(ready) {
     if (!this.input || this.destroyed) return;
-    if (this.row.hidden === ready) this.row.hidden = !ready;
+    let changed = this.row.hidden === ready;
+    if (changed) this.row.hidden = !ready;
     const target = this.active ? this.target : this.app.requestedJed ?? this.app.jed;
     if (!this.active) {
       const values = {
@@ -181,20 +200,26 @@ export default class TimeScrubber {
         value: day(target),
       };
       for (const [key, value] of Object.entries(values)) {
-        if (this.input[key] !== String(value)) this.input[key] = value;
+        if (this.input[key] !== String(value)) {
+          this.input[key] = value;
+          changed = true;
+        }
       }
     }
     const date = formatIsoDay(target);
     if (this.valueText !== date) {
       this.input.setAttribute("aria-valuetext", `${date} UTC`);
       this.valueText = date;
+      changed = true;
     }
-    this.queueVisual();
+    if (changed) this.queueVisual();
   }
 
   destroy() {
     this.destroyed = true;
     this.cancel();
+    this.pointerId = null;
+    this.keyHeld = false;
     if (this.visualFrame != null) cancelAnimationFrame(this.visualFrame);
     this.resizeObserver?.disconnect();
     if (!this.input) return;

@@ -52,6 +52,22 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
           hud: document.getElementById('orrery-count').textContent, speed: app.jedDelta,
           pending: app.requestedJed, active: app.gui.timeline.scrubber.active };
       });
+      // Repeated HUD updates within the same UTC day need no extra visual frame
+      // or DOM mutations. Scene playback may redraw many times per slider step.
+      const unchanged = await page.evaluate(async () => {
+        const app = window.catalogTest.app, scrub = app.gui.timeline.scrubber;
+        await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
+        let frames = 0, mutations = 0;
+        const visual = scrub.updateVisual;
+        scrub.updateVisual = function() { frames++; return visual.call(this); };
+        const observer = new MutationObserver(records => { mutations += records.length; });
+        observer.observe(scrub.row, { subtree: true, attributes: true, childList: true, characterData: true });
+        try {
+          for (let i = 0; i < 10; i++) { app.updateGui(); await new Promise(requestAnimationFrame); }
+          return { frames, mutations };
+        } finally { observer.disconnect(); scrub.updateVisual = visual; }
+      });
+      assert.deepEqual(unchanged, { frames: 0, mutations: 0 }, 'Unchanged HUD leaves scrubber visuals idle');
       await page.evaluate(() => {
         const app = window.catalogTest.app;
         app._jedDelta = -1.5; app.gui.updatePlayback(-1.5);
@@ -180,6 +196,24 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
       assert.equal((await state()).active, false);
       assert.equal((await state()).speed, 0);
+
+      // An external seek cancels only the old intent. If touch input continues
+      // before release, pointerup must finalize it without relying on change
+      // (native WebKit touch does not emit change in this sequence).
+      await page.waitForFunction(() => !window.catalogTest.app.pendingSeek);
+      await page.evaluate(start => {
+        const app = window.catalogTest.app, el = document.getElementById('orrery-scrubber');
+        app.jed = start;
+        el.addEventListener('input', () => {
+          app.jed = start;
+          el.value = start + 10;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }, { once: true });
+      }, START);
+      await page.touchscreen.tap(bounds.x + bounds.width * 0.75, bounds.y + bounds.height / 2);
+      await page.waitForFunction(start => window.catalogTest.app.jed === start + 10, START);
+      assert.equal((await state()).active, false, 'Continued touch settles on release after cancellation');
+      assert.equal(new URL(page.url()).searchParams.get('date'), '2000-01-11');
 
       // Dialog supersedes a queued gesture and expands navigation bounds.
       await input(START + 10);

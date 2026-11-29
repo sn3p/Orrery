@@ -164,7 +164,6 @@
 
 .orrery-readouts {
   grid-area: readouts;
-  grid-column: 1;
   justify-self: start;
   white-space: nowrap;
   /* The legend wraps under the date and count when the column is too narrow,
@@ -273,7 +272,6 @@
 
 .orrery-identity {
   grid-area: identity;
-  grid-column: 3;
   justify-self: end;
   color: var(--color-hud);
 }
@@ -340,7 +338,6 @@
 
 .orrery-status {
   grid-area: status;
-  grid-column: 2;
   justify-self: center;
   min-width: 0;
   max-width: 100%;
