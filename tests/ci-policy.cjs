@@ -67,8 +67,8 @@ function plan(files, { full = false, draft = false } = {}) {
   if (allGroups) { code = true; buildTests = true; }
   const value = draft ? 'core' : allGroups ? 'full' : groups.filter(group => selected.has(group)).join(',');
   const include = [];
-  // Native case-count partitions replayed against recorded hosted reports:
-  // 4/3/5 shortens the slowest full-mode shard without changing test coverage.
+  // Job counts per engine. Which cases each job runs follows recorded hosted
+  // durations (ci-shards.cjs), not the shard number's position in file order.
   const engines = { draft: [['chromium', 3]], routine: [['chromium', 3], ['firefox', 1], ['webkit', 1]],
     full: [['chromium', 4], ['firefox', 3], ['webkit', 5]] }[budget];
   for (const [browser, count] of engines) {

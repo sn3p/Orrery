@@ -207,7 +207,7 @@ async function discover(...args) {
   return rows;
 }
 
-test('native discovery preserves coverage and each browser shard partitions it exactly once', async () => {
+test('native discovery preserves the complete case inventory of every project', async () => {
   const all = await discover();
   const required = ['historical fixture assets', 'preview entry', 'preview footer loading', 'atomic date seeks', 'first-visit introduction', 'main playback and date controls', 'promoted root', 'configured promotion', 'default indexed catalogue', 'development texture lifecycle', 'raw App lifecycle', 'comet selection persistence, races and history',
     ...['three', 'pixi'].flatMap(renderer => [`comet controls, scientific positions and populations (${renderer})`,
@@ -225,13 +225,9 @@ test('native discovery preserves coverage and each browser shard partitions it e
     assert.equal(cases.filter(row => row.title.includes('Three ')).length, 5);
     assert.equal(cases.filter(row => row.title.includes('Renderer switching ')).length, 22);
     for (const title of [...required, ...catalogue]) assert.equal(cases.filter(row => row.title.includes(title)).length, 1, `${browser}: ${title}`);
-    // Partition exactly as the nightly/manual workflow matrix shards it.
+    // ci-shards.test.cjs partitions this inventory as the workflow matrix does.
     const count = plan([], { full: true }).matrix.include.filter(job => job.project === browser).length;
     assert(count > 1, `${browser}: full mode must shard`);
-    const shards = await Promise.all(Array.from({ length: count }, (_, i) => discover(`--project=${browser}`, `--shard=${i + 1}/${count}`)));
-    assert(shards.every(shard => shard.length > 0));
-    assert.deepEqual(shards.flat().map(row => row.id).sort(), cases.map(row => row.id).sort());
-    assert.equal(new Set(shards.flat().map(row => row.id)).size, cases.length);
   }
   const chromiumOnly = all.filter(row => row.project === 'chromium-only');
   assert.equal(chromiumOnly.length, 13);

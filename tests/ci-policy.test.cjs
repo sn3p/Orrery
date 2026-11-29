@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { execFile, execFileSync } = require('node:child_process');
-const { promisify } = require('node:util');
+const { execFileSync } = require('node:child_process');
 const { plan, selection, fixtureKeys, mode } = require('./ci-policy.cjs');
 const { fromEvent, changedFiles } = require('../scripts/ci-plan.cjs');
 const { verify } = require('../scripts/ci-gate.cjs');
@@ -259,9 +258,20 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     visit(JSON.parse(stdout)); return rows;
   };
   const discover = (groups, runMode = 'full', ...args) => parse(execFileSync(...list(groups, runMode, args)));
-  // One listing per workflow job; they are independent processes, so run them together.
-  const discoverJobs = (groups, runMode, jobs) => Promise.all(jobs.map(async job =>
-    parse((await promisify(execFile)(...list(groups, runMode, [`--project=${job.project}`, `--shard=${job.shard}`]))).stdout)));
+  // Each workflow job's share of the duration-based assignment (ci-shards.cjs),
+  // from one native listing per project under that plan's selection.
+  const discoverJobs = (groups, runMode, jobs) => {
+    const { assign, discover: discoverCases, parseShard } = require('./ci-shards.cjs');
+    const assignments = new Map();
+    return jobs.map(job => {
+      if (!assignments.has(job.project)) {
+        const cases = discoverCases(job.project, { env: list(groups, runMode, [])[2].env });
+        assignments.set(job.project, assign(cases, job.project, jobs.filter(other => other.project === job.project).length));
+      }
+      return assignments.get(job.project).shards[parseShard(job.shard).current - 1].cases
+        .map(row => ({ title: row.titlePath.at(-1), project: job.project }));
+    });
+  };
   const core = discover('core');
   assert.equal(core.length, 51);
   assert(core.some(row => row.title.startsWith('time scrubber')));
@@ -303,7 +313,7 @@ test('native selection retains core in Chromium, smoke in other engines and two 
   assert.deepEqual(sharded.map(identity).sort(), expected.map(identity).sort());
   assert.equal(new Set(sharded.map(identity)).size, expected.length);
   // Even the smallest selection gives every routine browser job work. Full-mode
-  // shards are checked the same way in harness.test.cjs.
+  // shards are checked the same way in ci-shards.test.cjs.
   routine.matrix.include.forEach((job, i) => assert(smallestJobs[i].length > 0, job.name));
   // Draft jobs must remain an exact subset of the routine jobs. Reuse the
   // existing native core listings instead of spawning more discovery processes.
