@@ -17,20 +17,17 @@ async function checkStatus(page, retained) {
   assert(box.x + box.width <= page.viewportSize().width - 8 && box.y + box.height <= page.viewportSize().height - 8);
   assert(box.x + box.width < identity.x || box.y + box.height < identity.y, 'Status and identity do not overlap');
   const narrow = page.viewportSize().width <= 860;
-  if (!narrow) {
-    assert(Math.abs(box.x + box.width / 2 - page.viewportSize().width / 2) <= 1,
-      'Desktop feedback is centered in the viewport');
-  }
   if (retained) {
     const data = await readouts.boundingBox();
     if (narrow) {
       const scrubber = await page.locator('#orrery-scrubber-row').boundingBox();
-      assert.equal(box.y + box.height + 4, scrubber.y, 'Narrow feedback sits immediately above the scrubber');
-      assert.equal(scrubber.y + scrubber.height, data.y, 'Scrubber stays above the retained readout');
+      assert.equal(box.y + box.height + 6, data.y, 'Narrow feedback sits above the readouts');
+      assert.equal(data.y + data.height + 2, scrubber.y, 'Timeline stays below the readouts');
     }
     else {
       assert(box.x + box.width < data.x || data.x + data.width < box.x, 'Desktop feedback does not overlap retained readouts');
       assert(Math.abs(box.y + box.height - (data.y + data.height)) <= 1, 'Desktop feedback shares the footer baseline');
+      assert(Math.abs(box.x + box.width / 2 - (data.x + data.width + identity.x) / 2) <= 1, 'Status is centered in remaining space');
     }
   }
   assert(await status.evaluate(el => el.scrollWidth <= el.clientWidth), 'Long status wraps inside the viewport');

@@ -12,11 +12,27 @@ export default class TimeScrubber {
     this.input = document.getElementById("orrery-scrubber");
     this.row = document.getElementById("orrery-scrubber-row");
     this.label = document.getElementById("orrery-scrubber-target");
+    this.guide = this.row?.querySelector(".orrery-scrubber-guide");
     this.interval = 32;
     this.lastRender = -Infinity;
     this.active = false;
     if (!this.input) return;
     this.input.addEventListener("pointerdown", this.onPointerDown);
+    this.input.addEventListener("pointermove", this.onHover);
+    this.input.addEventListener("pointerenter", this.onHover);
+    this.input.addEventListener("pointerleave", this.onLeave);
+    this.input.addEventListener("focus", this.queueVisual);
+    this.resizeObserver = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        if (entry.target === this.row) this.geometry = this.input.getBoundingClientRect();
+        else if (entry.contentRect.width > 0) {
+          this.labelWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width + 14;
+        }
+      }
+      this.queueVisual();
+    });
+    this.resizeObserver.observe(this.row);
+    this.resizeObserver.observe(this.label);
     this.input.addEventListener("input", this.onInput);
     this.input.addEventListener("change", this.onChange);
     this.input.addEventListener("keydown", this.onKeyDown);
@@ -34,11 +50,13 @@ export default class TimeScrubber {
     this.active = true;
     this.target = this.app.requestedJed ?? this.app.jed;
     this.app.jedDelta = 0;
+    this.queueVisual();
   }
 
   onPointerDown = event => {
     if (event.button !== 0 || this.pointerId != null) return;
     this.pointerId = event.pointerId;
+    if (event.pointerType !== "mouse") this.hoverClientX = null;
     this.begin();
   };
   onPointerEnd = event => {
@@ -53,8 +71,50 @@ export default class TimeScrubber {
     if (navigationKey(event.key)) { this.keyHeld = false; this.finish(); }
   };
   onChange = () => { if (this.pointerId == null && !this.keyHeld) this.finish(); };
-  onFinish = () => this.finish();
+  onFinish = () => { this.finish(); this.hoverClientX = null; this.queueVisual(); };
   onVisibility = () => { if (document.hidden) this.finish(); };
+
+  onHover = event => {
+    if (event.pointerType !== "mouse") return;
+    this.hoverClientX = event.clientX;
+    this.queueVisual();
+  };
+  onLeave = () => { this.hoverClientX = null; this.queueVisual(); };
+
+  // Coalesce visual feedback independently of scene work. ResizeObserver owns
+  // geometry measurements; pointer movement only writes styles once per frame.
+  queueVisual = () => {
+    if (!this.input || this.destroyed || this.visualFrame != null) return;
+    this.visualFrame = requestAnimationFrame(() => {
+      this.visualFrame = null;
+      this.updateVisual();
+    });
+  };
+
+  updateVisual() {
+    if (!this.geometry?.width) return;
+    const width = this.geometry.width;
+    const min = Number(this.input.min), max = Number(this.input.max);
+    const fraction = (Number(this.input.value) - min) / (max - min || 1);
+    const x = 6 + fraction * Math.max(0, width - 12);
+    this.row.style.setProperty("--scrubber-x", `${x}px`);
+    this.row.classList.toggle("is-active", this.active);
+    const focused = this.input.matches(":focus-visible");
+    const hover = !this.active && !focused && this.hoverClientX != null;
+    this.label.hidden = !this.active && !focused && !hover;
+    this.guide.hidden = !hover;
+    if (this.label.hidden) return;
+    const tipX = hover ? Math.max(6, Math.min(width - 6, this.hoverClientX - this.geometry.left)) : x;
+    const target = hover ? min + Math.round((tipX - 6) / Math.max(1, width - 12) * (max - min)) : Number(this.input.value);
+    const text = formatIsoDay(target);
+    if (this.label.textContent !== text) this.label.textContent = text;
+    this.label.classList.toggle("is-hover", hover);
+    this.guide.style.left = `${tipX}px`;
+    const flip = tipX + 7 + (this.labelWidth ?? 130) > width;
+    // Anchor the near edge, so a date-width change cannot flash off-screen.
+    this.label.style.left = flip ? "auto" : `${tipX + 7}px`;
+    this.label.style.right = flip ? `${width - tipX + 7}px` : "auto";
+  }
 
   onInput = () => {
     this.begin();
@@ -106,6 +166,7 @@ export default class TimeScrubber {
     this.pointerId = null;
     this.keyHeld = false;
     this.previewDue = false;
+    this.queueVisual();
     // seekJed owns scrubDeferred: clearing it here would lose the final flush.
   }
 
@@ -128,16 +189,20 @@ export default class TimeScrubber {
       this.input.setAttribute("aria-valuetext", `${date} UTC`);
       this.valueText = date;
     }
-    const pending = day(target) !== day(this.app.jed);
-    const label = this.active || pending ? `Go to ${date}` : "";
-    if (this.label.textContent !== label) this.label.textContent = label;
+    this.queueVisual();
   }
 
   destroy() {
-    this.cancel();
     this.destroyed = true;
+    this.cancel();
+    if (this.visualFrame != null) cancelAnimationFrame(this.visualFrame);
+    this.resizeObserver?.disconnect();
     if (!this.input) return;
     this.input.removeEventListener("pointerdown", this.onPointerDown);
+    this.input.removeEventListener("pointermove", this.onHover);
+    this.input.removeEventListener("pointerenter", this.onHover);
+    this.input.removeEventListener("pointerleave", this.onLeave);
+    this.input.removeEventListener("focus", this.queueVisual);
     this.input.removeEventListener("input", this.onInput);
     this.input.removeEventListener("change", this.onChange);
     this.input.removeEventListener("keydown", this.onKeyDown);

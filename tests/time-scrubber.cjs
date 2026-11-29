@@ -59,6 +59,25 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
         const update = app.renderer.update.bind(app.renderer);
         app.renderer.update = (...args) => { window.scrubFrames.push(args[0].jed); return update(...args); };
       });
+      // Hover only describes the pointer's date; it never seeks or downloads.
+      const hoverBefore = await state(), hoverRequests = requests.length;
+      const tip = page.locator('#orrery-scrubber-target');
+      const hoverBounds = await slider.boundingBox();
+      for (const x of [hoverBounds.x + 1, hoverBounds.x + hoverBounds.width - 1]) {
+        await page.mouse.move(500, 200);
+        await page.waitForTimeout(30);
+        await page.mouse.move(x, hoverBounds.y + 16);
+        await page.waitForFunction(() => !document.getElementById('orrery-scrubber-target').hidden);
+        await page.waitForTimeout(50);
+        const tipBounds = await tip.boundingBox();
+        assert(tipBounds.x >= 0 && tipBounds.x + tipBounds.width <= 1280, 'Edge tooltip stays in viewport');
+        assert.equal(await tip.evaluate(el => el.classList.contains('is-hover')), true);
+      }
+      assert.equal((await state()).jed, hoverBefore.jed);
+      assert.equal((await state()).speed, hoverBefore.speed);
+      assert.equal(requests.length, hoverRequests);
+      await page.mouse.move(500, 200);
+      await page.waitForFunction(() => document.getElementById('orrery-scrubber-target').hidden);
       const initialURL = page.url();
       await input(LATE);
       assert.equal((await state()).speed, 0);
@@ -97,9 +116,16 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       await page.waitForFunction(() => !!window.catalogTest.app.catalogLoader.error);
       assert.equal((await state()).jed, failedBefore.jed);
       assert.equal((await state()).hud, failedBefore.hud);
+      await page.evaluate(() => { const app = window.catalogTest.app; app.colorizeGroups = true; app.updateGui(); });
       for (const width of [861, 900, 1000]) {
         await page.setViewportSize({ width, height: 600 });
         assert((await slider.boundingBox()).width >= 200, `Error feedback must not squeeze the slider at ${width}px`);
+        const boxes = await page.evaluate(() => ['.orrery-readouts', '.orrery-status', '.orrery-identity'].map(selector => {
+          const el = document.querySelector(selector), r = el.getBoundingClientRect();
+          return { x: r.x, right: r.right, width: r.width, scroll: el.scrollWidth, client: el.clientWidth };
+        }));
+        assert(boxes[0].right <= boxes[1].x && boxes[1].right <= boxes[2].x, 'Legend/error/identity must not overlap');
+        assert(boxes[1].scroll <= boxes[1].client, 'Status detail wraps inside its column');
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       const failedRequests = requests.length;
@@ -137,6 +163,8 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       await slider.focus();
       await page.keyboard.press('Home');
       await page.waitForFunction(start => window.catalogTest.app.jed === start, START);
+      assert.equal(await tip.isVisible(), true, 'Keyboard focus exposes requested date');
+      assert.equal(await slider.evaluate(el => el.matches(':focus-visible')), true);
       await page.keyboard.press('ArrowRight');
       await page.waitForFunction(start => window.catalogTest.app.jed === start + 1, START);
       await page.keyboard.press('Space');
@@ -167,6 +195,7 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       for (const viewport of [{ width: 320, height: 240 }, { width: 320, height: 568 }, { width: 375, height: 667 }, { width: 768, height: 400 }, { width: 1280, height: 800 }]) {
         await page.setViewportSize(viewport);
         await input(START + 10);
+        await page.waitForTimeout(60);
         const layout = await page.evaluate(() => {
           const box = id => {
             const r = document.querySelector(id).getBoundingClientRect();
@@ -178,11 +207,19 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
         assert.equal(layout.scroll, layout.width, 'No horizontal overflow');
         assert(layout.slider.height >= 32 && layout.slider.width > 200);
         for (const box of [layout.slider, layout.label, layout.readouts]) assert(box.x >= 0 && box.right <= layout.width && box.y >= 0 && box.bottom <= layout.height);
-        assert(layout.label.bottom <= layout.slider.y, 'Target label stays above the hit area');
-        assert(layout.slider.bottom <= layout.readouts.y, 'Slider stays above existing controls');
+        assert(layout.readouts.bottom <= layout.slider.y, 'Timeline sits below controls');
+        assert.equal(layout.slider.width, layout.width - 16, 'Timeline spans the footer');
+        assert.equal(layout.slider.bottom, layout.height, 'Hit area reaches the bottom edge');
         await finish();
       }
       await page.waitForFunction(() => !window.catalogTest.app.pendingSeek);
+      await page.evaluate(() => { window.catalogTest.app.colorizeGroups = true; window.catalogTest.app.updateGui(); });
+      const legendLayout = await page.evaluate(() => {
+        const legend = document.getElementById('orrery-swatches').getBoundingClientRect();
+        const date = document.getElementById('orrery-date').getBoundingClientRect();
+        return { legend: legend.y + legend.height / 2, date: date.y + date.height / 2 };
+      });
+      assert(Math.abs(legendLayout.legend - legendLayout.date) <= 2, 'Desktop legend stays on the readout line');
       await input(START + 20);
       await page.evaluate(async () => {
         const app = window.catalogTest.app;

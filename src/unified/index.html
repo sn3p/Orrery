@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <!-- Safari before 26 has no SVG icons; favicon-32.png is rsvg-convert -w 32 -h 32 favicon.svg. -->
     <link rel="icon" href="<%= require('./favicon-32.png') %>" sizes="32x32" type="image/png" />
@@ -14,8 +14,9 @@
     <div class="orrery-fps" id="orrery-fps"></div>
     <footer class="orrery-footer">
       <div class="orrery-scrubber-row" id="orrery-scrubber-row" hidden>
+        <div class="orrery-scrubber-track" aria-hidden="true"><span class="orrery-scrubber-fill"></span><span class="orrery-scrubber-guide" hidden></span><span class="orrery-scrubber-thumb"></span></div>
         <input type="range" id="orrery-scrubber" step="1" aria-label="Simulation date (UTC)" aria-describedby="orrery-scrubber-help" />
-        <span id="orrery-scrubber-target" aria-hidden="true"></span>
+        <span id="orrery-scrubber-target" aria-hidden="true" hidden></span>
         <span id="orrery-scrubber-help" class="orrery-sr-only">Move through time. Scrubbing pauses playback; release stays paused. Use the date button for precise entry.</span>
       </div>
       <div class="orrery-readouts" role="group" aria-label="Playback controls, simulation date and discovery count" hidden>
