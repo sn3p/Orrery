@@ -119,9 +119,14 @@ function record(runs, { output = timingsFile, find = discover, read = readBlob, 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
-// Reports of an earlier run reused for coverage are copied in as source-*.zip
-// and are not part of this run's shards.
-const ownReports = directory => zips(directory).filter(file => !path.basename(file).startsWith('source-'));
+// This run's blob reports lie directly in the merged directory. Reports of an
+// earlier run reused for coverage are copied in as source-*.zip and are not
+// part of this run's shards. merge-reports has by then extracted every report's
+// attachments into resources/, where a retained failure trace is also a ZIP:
+// not a report, and never to be read as one.
+const ownReports = directory => fs.readdirSync(directory, { withFileTypes: true })
+  .filter(entry => entry.isFile() && entry.name.endsWith('.zip') && !entry.name.startsWith('source-'))
+  .map(entry => path.join(directory, entry.name)).sort();
 
 function compare(matrix, blobs, { timings = loadTimings(), find = discover } = {}) {
   const observed = {};

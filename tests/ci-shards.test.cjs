@@ -294,11 +294,20 @@ test('the balance report compares prediction with this run and only marks an une
   assert.match(markdown(compare(matrix, [], { timings: { ...timings({}), problem: 'ENOENT' }, find })), /Recorded durations unavailable: ENOENT/);
 });
 
-test('reused source reports are excluded from the current run\'s shard report', () => {
+test('the shard report reads only this run\'s top-level blob reports', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-own-reports-'));
   try {
     for (const file of ['report-chromium-1.zip', 'source-123.zip', 'report-standalone.zip', 'notes.txt']) fs.writeFileSync(path.join(directory, file), '');
+    // As merge-reports leaves the directory after a failed run: each report's
+    // attachments extracted beside it, a retained trace among them.
+    fs.mkdirSync(path.join(directory, 'resources'));
+    fs.writeFileSync(path.join(directory, 'resources', '7990a62a4a48c34c.zip'), 'trace');
+    fs.writeFileSync(path.join(directory, 'report-chromium-1.jsonl'), '');
     assert.deepEqual(ownReports(directory).map(file => path.basename(file)), ['report-chromium-1.zip', 'report-standalone.zip']);
+    // Reading that trace as a report is what aborted the comparison.
+    const read = file => readBlob(file, name => (name.includes('resources') ? '' : events({ results: [{ title: 'one', seconds: 3 }] })));
+    assert.throws(() => read(path.join(directory, 'resources', '7990a62a4a48c34c.zip')), /not a Playwright blob report/);
+    assert.equal(ownReports(directory).map(read).length, 2);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
