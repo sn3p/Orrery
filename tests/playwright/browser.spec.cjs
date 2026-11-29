@@ -68,9 +68,8 @@ test('comet selection persistence, races and history', { tag: cometTags }, async
 for (const renderer of ['three', 'pixi']) {
   // As one case these used 111-118 s of the 180 s limit on hosted WebKit.
   for (const [part, title] of [
-    ['options', 'comet options feedback, help and populations'],
+    ['options', 'comet options feedback, populations and scientific positions'],
     ['chooser', 'comet chooser and information dialogs'],
-    ['positions', 'comet scientific positions, responsive layout and recovery'],
   ]) {
     test(`${title} (${renderer})`, { tag: cometTags }, async ({ check }) => {
       await check('comets-browser', { part, rendererIds: [renderer] });

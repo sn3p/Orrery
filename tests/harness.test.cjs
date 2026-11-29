@@ -212,22 +212,24 @@ test('split comet cases together run every former controls suite exactly once', 
   // The former single "controls" case ran these five suites, then the positions sequence.
   const former = ['options-feedback', 'comet-chooser', 'info-dialogs', 'options-help', 'asteroid-count'];
   assert.deepEqual(panelSuites('all'), former);
-  const scheduled = ['options', 'chooser', 'positions'].flatMap(part => panelSuites(part));
+  const scheduled = ['options', 'chooser'].flatMap(part => panelSuites(part));
   assert.deepEqual([...scheduled].sort(), [...former].sort());
-  assert.deepEqual(panelSuites('positions'), []);
+  assert.deepEqual(panelSuites('options'), ['options-feedback', 'options-help', 'asteroid-count']);
   for (const part of ['selection', 'lifecycle']) assert.deepEqual(panelSuites(part), []);
   for (const suite of former) assert.equal(typeof require(`./${suite}.cjs`), 'function', suite);
-  // Exactly these parts are scheduled, per renderer, by the native spec.
+  // Exactly these parts are scheduled, per renderer, by the native spec, and
+  // the positions sequence runs in exactly one of them.
   const spec = fs.readFileSync(path.join(__dirname, 'playwright/browser.spec.cjs'), 'utf8');
-  assert.deepEqual([...spec.matchAll(/\['(\w+)', 'comet [^']+'\]/g)].map(match => match[1]), ['options', 'chooser', 'positions']);
+  assert.deepEqual([...spec.matchAll(/\['(\w+)', 'comet [^']+'\]/g)].map(match => match[1]), ['options', 'chooser']);
+  const suite = fs.readFileSync(path.join(__dirname, 'comets-browser.cjs'), 'utf8');
+  assert.match(suite, /positions = part === 'all' \|\| part === 'options';/);
 });
 
 test('native discovery preserves the complete case inventory of every project', async () => {
   const all = await discover();
   const required = ['historical fixture assets', 'preview entry', 'preview footer loading', 'atomic date seeks', 'first-visit introduction', 'main playback and date controls', 'promoted root', 'configured promotion', 'default indexed catalogue', 'development texture lifecycle', 'raw App lifecycle', 'comet selection persistence, races and history',
-    ...['three', 'pixi'].flatMap(renderer => [`comet options feedback, help and populations (${renderer})`,
+    ...['three', 'pixi'].flatMap(renderer => [`comet options feedback, populations and scientific positions (${renderer})`,
       `comet chooser and information dialogs (${renderer})`,
-      `comet scientific positions, responsive layout and recovery (${renderer})`,
       `comet acquisition, replacement and public startup (${renderer})`]), 'named planets and dwarfs',
     ...['unified'].flatMap(app => ['GPU numerics', 'rendering, readouts', 'options controls',
       'pixel ratio and display transitions', 'texture recovery', 'benchmark frames'].map(title => `${app} / ${title}`))];
@@ -235,7 +237,7 @@ test('native discovery preserves the complete case inventory of every project', 
   const catalogueChromium = ['catalogue benchmark completion', 'catalogue configured preview development'];
   for (const browser of ['chromium', 'firefox', 'webkit']) {
     const cases = all.filter(row => row.project === browser);
-    assert.equal(cases.length, 62);
+    assert.equal(cases.length, 60);
     for (const renderer of ['pixi', 'three']) {
       assert.equal(cases.filter(row => row.title.includes(`time scrubber previews, loading races and accessible controls (${renderer})`)).length, 1);
     }

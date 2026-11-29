@@ -11,16 +11,17 @@ async function routeFiles(page, root) {
 }
 
 // Each panel suite opens its own pages; the scientific-position sequence owns
-// one page from first draw to disposal. They are independent of one another
-// and scheduled as separate cases, in this order when run together.
+// one page from first draw to disposal. They are independent of one another.
+// Two cases per renderer keep each well inside its time limit while preparing
+// the site only twice: "options" also runs the short positions sequence.
 const panelGroups = [['options', 'options-feedback'], ['chooser', 'comet-chooser'], ['chooser', 'info-dialogs'],
   ['options', 'options-help'], ['options', 'asteroid-count']];
 const panelSuites = part => panelGroups.filter(([group]) => part === 'all' || part === group).map(([, suite]) => suite);
 
 async function run({browser, name, output = '.context/comet-browser', part = 'all', rendererIds = ['three', 'pixi']}) {
-  assert(['all', 'selection', 'options', 'chooser', 'positions', 'lifecycle'].includes(part), 'Unknown comet test part');
+  assert(['all', 'selection', 'options', 'chooser', 'lifecycle'].includes(part), 'Unknown comet test part');
   assert(rendererIds.length && rendererIds.every(id => ['three', 'pixi'].includes(id)), 'Unknown renderer');
-  const panels = panelSuites(part), positions = part === 'all' || part === 'positions';
+  const panels = panelSuites(part), positions = part === 'all' || part === 'options';
   const controls = panels.length || positions ? rendererIds : [];
   const lifecycle = part === 'all' || part === 'lifecycle' ? rendererIds : [];
   const root = path.resolve(output, 'site');
