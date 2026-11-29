@@ -109,18 +109,28 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       assert.equal(await page.locator('#orrery-playback').getAttribute('aria-label'), 'Resume reverse playback');
 
       // The due frame must survive new input arriving between timer and rAF.
-      await input(START + 2);
-      await page.evaluate(async start => {
-        const app = window.catalogTest.app, scrub = app.gui.timeline.scrubber;
+      await page.evaluate(start => {
+        const app = window.catalogTest.app;
+        // Stop automatic drawing before dispatching input in the same task.
+        // Otherwise a frame can consume previewDue between Playwright calls.
         app.autoRender = false; app.cancelRender();
-        await new Promise(resolve => setTimeout(resolve, 300));
-        if (!scrub.previewDue) throw Error('Expected a due preview');
         const el = document.getElementById('orrery-scrubber');
-        el.value = start + 3; el.dispatchEvent(new Event('input', { bubbles: true }));
-        app.renderFrame();
-        if (app.jed !== start + 3) throw Error('New input starved a due preview');
-        app.autoRender = true;
+        el.value = start + 2; el.dispatchEvent(new Event('input', { bubbles: true }));
       }, START);
+      try {
+        await page.waitForFunction(() => window.catalogTest.app.gui.timeline.scrubber.previewDue);
+        await page.evaluate(start => {
+          const app = window.catalogTest.app;
+          const el = document.getElementById('orrery-scrubber');
+          el.value = start + 3; el.dispatchEvent(new Event('input', { bubbles: true }));
+          app.renderFrame();
+          if (app.jed !== start + 3 || app.renderer.frameState.jed !== start + 3) {
+            throw Error('New input starved a due preview');
+          }
+        }, START);
+      } finally {
+        await page.evaluate(() => { window.catalogTest.app.autoRender = true; });
+      }
       await finish();
 
       // An exhausted cold request keeps the complete frame and never retries

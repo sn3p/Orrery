@@ -13,12 +13,6 @@
     <div class="orrery" id="orrery"></div>
     <div class="orrery-fps" id="orrery-fps"></div>
     <footer class="orrery-footer">
-      <div class="orrery-scrubber-row" id="orrery-scrubber-row" hidden>
-        <div class="orrery-scrubber-track" aria-hidden="true"><span class="orrery-scrubber-fill"></span><span class="orrery-scrubber-guide" hidden></span><span class="orrery-scrubber-thumb"></span></div>
-        <input type="range" id="orrery-scrubber" step="1" aria-label="Simulation date (UTC)" aria-describedby="orrery-scrubber-help" />
-        <span id="orrery-scrubber-target" aria-hidden="true" hidden></span>
-        <span id="orrery-scrubber-help" class="orrery-sr-only">Move through time. Scrubbing pauses playback; release stays paused. Use the date button for precise entry.</span>
-      </div>
       <div class="orrery-readouts" role="group" aria-label="Playback controls, simulation date and discovery count" hidden>
         <button type="button" class="orrery-playback" id="orrery-playback" aria-label="Pause playback" aria-keyshortcuts="Space">
           <span class="orrery-control-indicator" id="orrery-playback-indicator" aria-hidden="true">[⏸︎]</span>
@@ -34,6 +28,12 @@
       <nav class="orrery-identity" aria-label="Orrery">
         <button type="button" class="orrery-about" id="orrery-about" aria-label="About Orrery">Orrery</button>
       </nav>
+      <div class="orrery-scrubber-row" id="orrery-scrubber-row" hidden>
+        <div class="orrery-scrubber-track" aria-hidden="true"><span class="orrery-scrubber-fill"></span><span class="orrery-scrubber-guide" hidden></span><span class="orrery-scrubber-thumb"></span></div>
+        <input type="range" id="orrery-scrubber" step="1" aria-label="Simulation date (UTC)" aria-describedby="orrery-scrubber-help" />
+        <span id="orrery-scrubber-target" aria-hidden="true" hidden></span>
+        <span id="orrery-scrubber-help" class="orrery-sr-only">Move through time. Scrubbing pauses playback; release stays paused. Use the date button for precise entry.</span>
+      </div>
     </footer>
     <dialog class="orrery-date-dialog" id="orrery-date-dialog" aria-labelledby="orrery-date-title">
       <form class="orrery-date-card" id="orrery-date-form">
