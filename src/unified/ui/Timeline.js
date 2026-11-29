@@ -1,6 +1,7 @@
 import { formatIsoDay, parseIsoDay, toJED } from "../../js/utils.js";
 import { historyEvents } from "../comets/history.js";
 import { currentJed } from "../present.js";
+import TimeScrubber from "./TimeScrubber.js";
 
 const interactive = target => target?.closest?.("button, a, input, select, textarea, dialog, [contenteditable='true']");
 
@@ -24,6 +25,7 @@ export default class Timeline {
       && this.dialog && typeof this.dialog.showModal === "function" && this.title && this.form && this.input
       && this.error && this.today && this.beginning && this.cancel);
     if (!this.enabled) return;
+    this.scrubber = new TimeScrubber(app);
     this.beginning.textContent = formatIsoDay(app.startJed);
     this.playButton.addEventListener("click", this.onTogglePlayback);
     this.date.addEventListener("click", this.onOpenDate);
@@ -120,6 +122,7 @@ export default class Timeline {
 
   open() {
     if (!this.enabled || this.destroyed || this.dialog.open) return false;
+    this.scrubber.finish();
     this.updateCometHistory();
     this.error.textContent = "";
     this.input.value = formatIsoDay(this.app.jed);
@@ -183,6 +186,7 @@ export default class Timeline {
   destroy() {
     if (!this.enabled || this.destroyed) return;
     this.destroyed = true;
+    this.scrubber.destroy();
     this.playButton.removeEventListener("click", this.onTogglePlayback);
     this.date.removeEventListener("click", this.onOpenDate);
     this.form.removeEventListener("submit", this.onSubmitDate);

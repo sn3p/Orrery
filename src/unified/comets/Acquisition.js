@@ -38,6 +38,7 @@ export default class Acquisition {
     this.changed = changed;
     this.open = open;
     this.generation = 0;
+    this.seekGeneration = 0;
     this.data = {};
     this.states = {};
     this.requests = new Map();
@@ -57,20 +58,26 @@ export default class Acquisition {
     }
     return this.opening;
   }
+  // Explicit seeks invalidate presentation immediately, before their scene is
+  // committed. Ordinary playback keeps this token while its window advances.
+  setSeekGeneration(generation) { this.seekGeneration = generation; }
   async select(ids, retry = false, context = {}) {
-    if (this.closed) return;
+    context = { ...context, seekGeneration: context.seekGeneration ?? this.seekGeneration };
+    if (this.closed || context.seekGeneration !== this.seekGeneration) return;
     const intent = this.selection = { ids, context };
     const generation = this.generation;
     // Directory windows require a verified catalogue, including on a fresh call.
     if (!this.current && ids.length) {
       try { await this.source(); } catch {
-        if (!this.closed && this.selection === intent && generation === this.generation) {
+        if (!this.closed && this.selection === intent && generation === this.generation
+          && context.seekGeneration === this.seekGeneration) {
           for (const id of ids) this.states[id] = 'error';
           this.changed();
         }
         return;
       }
-      if (this.closed || this.selection !== intent || generation !== this.generation) return;
+      if (this.closed || this.selection !== intent || generation !== this.generation
+        || context.seekGeneration !== this.seekGeneration) return;
     }
     const windowed = !!this.current?.getObject;
     if (windowed) {
@@ -102,16 +109,25 @@ export default class Acquisition {
       this.requests.set(id, request);
       this.states[id] = 'loading';
       const valid = () => !this.closed && generation === this.generation && this.requests.get(id) === request;
+      const currentIntent = () => valid() && (!windowed || context.seekGeneration === this.seekGeneration);
+      const usefulWindow = window => sameWindow(window, this.windows[id])
+        || (window.start <= this.selection?.context.jed && this.selection.context.jed <= window.end);
       request.completion = (async () => {
+        let requestedWindow;
         try {
           const source = await this.source();
-          if (!valid()) return;
+          if (!currentIntent()) return;
           let comet;
           if (source.getObject) {
             const entry = source.getObject(id);
             const legacy = entry?.trajectory?.kind === 'legacy';
             const window = this.windows[id];
+            requestedWindow = window;
             const result = await source.loadWindow(id, { ...window, signal: request.signal });
+            // A slow playback load may still cover the current date after its
+            // bucket advances. Publish that useful data, then follow the newest
+            // window; an explicit seek invalidates it even when windows overlap.
+            if (!currentIntent() || !usefulWindow(window)) return;
             // Legacy paths retain their established grid-rounded presentation.
             // New segmented paths draw exactly the bounded window requested,
             // independent of which support blocks happen to be resident.
@@ -130,20 +146,21 @@ export default class Acquisition {
             }
             comet = { series: { segments } };
           } else comet = await source.load(id, { signal: request.signal });
-          if (!valid()) return;
+          if (!currentIntent()) return;
           this.data = { ...this.data, [id]: comet.series };
           this.states[id] = 'ready';
         } catch {
           // Own cancellations invalidate the request before rejecting. Any error
           // from a still-current read (including AbortError) needs recovery UI.
-          if (valid()) this.states[id] = 'error';
+          if (currentIntent() && (!requestedWindow || usefulWindow(requestedWindow))) this.states[id] = 'error';
         } finally {
           if (valid()) {
             this.requests.delete(id); this.changed();
             // Finish useful work before following the latest playback window.
             // A failure remains explicitly retryable, even if playback advances.
-            if (windowed && this.selection && this.states[id] !== 'error'
-              && !sameWindow(this.loadedWindows?.[id], this.windows[id])) {
+            if (windowed && this.selection?.context.seekGeneration === this.seekGeneration && this.states[id] !== 'error'
+              && (context.seekGeneration !== this.seekGeneration || (requestedWindow && !sameWindow(requestedWindow, this.windows[id]))
+                || !sameWindow(this.loadedWindows?.[id], this.windows[id]))) {
               void this.select(this.selection.ids, false, this.selection.context);
             }
           }

@@ -89,6 +89,13 @@ async function run({ browser, name, application = "unified", output: artifactDir
           const about = page.getByRole("button", { name: "About Orrery", exact: true });
           assert(await about.evaluate(element => element === document.activeElement));
           assert.equal(await about.evaluate(element => getComputedStyle(element).outlineStyle), "solid");
+          await page.keyboard.press(forward);
+          const scrubber = page.getByRole("slider", { name: "Simulation date (UTC)" });
+          assert(await scrubber.evaluate(element => element === document.activeElement),
+            "Tab reaches the timeline after the controls above it");
+          await page.waitForFunction(() => !document.getElementById("orrery-scrubber-target").hidden);
+          assert.equal(await page.locator(".orrery-scrubber-thumb").evaluate(element =>
+            getComputedStyle(element).outlineStyle), "solid", "Timeline focus remains visible");
           await require("./next-layout.cjs").check(page);
           await page.screenshot({ path: path.join(directory, `${name}-${label}-${viewport.width}.png`) });
           const options = page.getByRole("button", { name: "Options", exact: true });

@@ -58,7 +58,7 @@ async function checkDesktopStatus(page) {
       detailColor: getComputedStyle(document.querySelector('.orrery-status-detail')).color };
   });
   const center = layout.status.x + layout.status.width / 2;
-  assert(Math.abs(center - page.viewportSize().width / 2) <= 1, 'Busy status is centered in the desktop footer');
+  assert(Math.abs(center - (layout.readouts.right + layout.identity.x) / 2) <= 1, 'Busy status is centered between readouts and identity');
   assert(layout.readouts.right < layout.status.x, 'Desktop status does not overlap the playback readouts');
   assert(layout.status.right < layout.identity.x, 'Desktop status does not overlap the identity');
   assert.equal(layout.overflow, false, 'Desktop footer does not overflow');

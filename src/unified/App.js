@@ -118,6 +118,7 @@ export default class App {
       this.pendingSeek = { generation: ++this.seekGeneration, target: this._jed };
       this.requestedJed = this._jed;
     }
+    this.cometAcquisition.setSeekGeneration(this.seekGeneration);
     this.rendererGeneration = 0;
     this.destroyed = false;
     this.initialized = false;
@@ -138,6 +139,7 @@ export default class App {
     };
     this.onGraphicsState = (lost, error) => {
       if (this.destroyed) return;
+      if (lost) this.gui?.timeline?.scrubber?.finish();
       this.contextLost = lost;
       this.rendererGeneration++;
       if (lost) {
@@ -167,25 +169,42 @@ export default class App {
   }
 
   get jed() { return this._jed; }
-  set jed(value) {
+  set jed(value) { this.seekJed(value); }
+  seekJed(value, { scrub = false, defer = false, share = true } = {}) {
     if (this.destroyed) return;
     if (!validDate(value)) throw new Error("Invalid playback date.");
+    if (!scrub) this.gui?.timeline?.scrubber?.cancel();
+    const wasDeferred = this.scrubDeferred;
+    this.scrubDeferred = defer;
     if (this._holdAtPresent) {
       const sought = seekPresent({ jed: value, hold: true, now: currentJed() });
       value = sought.jed;
       this.followingPresent = sought.following;
     }
     if (Object.is(value, this.requestedJed ?? this._jed)) {
+      if (wasDeferred && !defer) {
+        this.demandCatalog();
+        this.onCatalogChange();
+      }
+      if (share) this.syncShareUrl();
       this.notePresent();
       return;
     }
     this.pendingSeek = { generation: ++this.seekGeneration, target: value };
-    if (this.switching || this.catalogOpening || this.catalogLoader?.source) {
+    this.cometAcquisition.setSeekGeneration(this.seekGeneration);
+    if (defer) {
+      // Own the latest intent immediately, without fetching or drawing every
+      // pointer event. An older request may extend the cache, never the date.
+      this.requestedJed = value;
+      this.demandCatalog();
+      return;
+    }
+    if (scrub || this.switching || this.catalogOpening || this.catalogLoader?.source) {
       this.requestedJed = value;
       this.resetClock();
       this.demandCatalog();
       this.onCatalogChange();
-      this.syncShareUrl();
+      if (share) this.syncShareUrl();
       this.notePresent();
       return;
     }
@@ -193,13 +212,14 @@ export default class App {
     this.resetClock();
     this._jed = value;
     this.requestRender();
-    this.syncShareUrl();
+    if (share) this.syncShareUrl();
     this.notePresent();
   }
   get jedDelta() { return this._jedDelta; }
   set jedDelta(value) {
     if (this.destroyed || Object.is(value, this._jedDelta)) return;
     if (!Number.isFinite(value)) throw new Error("Invalid playback speed.");
+    if (value !== 0) this.gui?.timeline?.scrubber?.finish({ resume: false });
     const wasPlaying = this.isPlaying;
     this._jedDelta = value;
     // Reverse leaves the wall clock. Forward play catches the present again.
@@ -375,8 +395,12 @@ export default class App {
     if (this.destroyed || this.cometAcquisition.closed) return;
     const revision = ++this.cometSelectionRevision;
     const acquisition = this.cometAcquisition;
-    if (!this.cometsShown) return acquisition.suspend(this.cometIds);
-    const generation = acquisition.generation;
+    if (!this.cometsShown) {
+      this.pendingCometRetry = null;
+      return acquisition.suspend(this.cometIds);
+    }
+    const generation = acquisition.generation, seekGeneration = this.seekGeneration;
+    if (retry) this.pendingCometRetry = { generation, selection: this.cometSelection.ids };
     if (!acquisition.current) {
       this.cometDiscoveryState = 'loading';
       this.applyCometOptions();
@@ -392,7 +416,20 @@ export default class App {
         this.cometSelectionNotice = this.cometSelection.missingNotice(this.cometCatalogue);
       }
       this.cometDiscoveryState = 'ready';
-      return acquisition.select(this.cometIds, retry, { jed: this.jed, catalogue: this.cometCatalogue });
+      // Source discovery may finish during an uncommitted seek. Keep its
+      // catalogue available, but never pair the old scene date with a new token.
+      if (source.getObject && (this.pendingSeek || this.scrubDeferred || this.gui?.timeline?.scrubber?.active)) {
+        this.applyCometOptions();
+        return;
+      }
+      // The latest seek may have drawn before source discovery finished. Start
+      // fresh selection now; paused playback need not produce another frame.
+      if (seekGeneration !== this.seekGeneration) return this.acquireComets(retry);
+      const pendingRetry = this.pendingCometRetry;
+      retry ||= pendingRetry?.generation === generation && pendingRetry.selection === this.cometSelection.ids;
+      this.pendingCometRetry = null;
+      return acquisition.select(this.cometIds, retry, { jed: this.jed, catalogue: this.cometCatalogue,
+        seekGeneration });
     } catch {
       if (this.destroyed || revision !== this.cometSelectionRevision || generation !== acquisition.generation) return;
       this.cometDiscoveryState = 'error';
@@ -507,9 +544,12 @@ export default class App {
     for (const observer of this.rendererStateObservers) observer();
   }
 
-  switchRenderer(id) { return switchRenderer(this, id); }
+  switchRenderer(id) {
+    this.gui?.timeline?.scrubber?.finish();
+    return switchRenderer(this, id);
+  }
   syncShareUrl() {
-    if (this.destroyed) return;
+    if (this.destroyed || this.gui?.timeline?.scrubber?.active) return;
     replaceShareUrl({
       defaultRenderer: this.defaultRenderer,
       renderer: this.rendererNotice ? this.rendererQuery : this.rendererId,
@@ -538,6 +578,8 @@ export default class App {
   setAsteroids(data) {
     if (!this.initialized || this.destroyed) return false;
     const model = prepareCatalogue(data, this.jed);
+    this.gui?.timeline?.scrubber?.cancel();
+    this.scrubDeferred = false;
     const previous = this.pendingBundled?.previous ?? this.renderer?.frameState
       ?? { ...this.frameState, count: this.asteroidsDiscovered, visibleCount: this.asteroidsVisible };
     this.pendingBundled = { model, previous };
@@ -597,6 +639,7 @@ export default class App {
   async loadCatalog(pin, options = {}) {
     let { mode = "indexed", latest, namedBodies, pairedLatest, pairRecovery = false } = options;
     if (this.destroyed) return false;
+    this.gui?.timeline?.scrubber?.finish();
     const version = ++this.loadVersion;
     this.catalogRequest = null;
     this.loadController?.abort();
@@ -695,6 +738,7 @@ export default class App {
     const hidden = document.hidden || !this.renderer || this.contextLost || !!this.catalogOpening || !!this.switching;
     const live = this._holdAtPresent && this.followingPresent;
     return this.catalogLoader?.demand(date, { playing: this.isPlaying && !!this.renderer && !this.catalogOpening && !this.switching, hidden,
+      defer: !!this.scrubDeferred, retryOnAdvance: !this.gui?.timeline?.scrubber?.active,
       daysPerSecond: live ? 0 : this.jedDelta * 60 }) ?? !this.catalogOpening;
   }
   onCatalogChange() {
@@ -913,7 +957,7 @@ export default class App {
     const packing = this.renderer && this.catalogLoader && !this.catalogLoader.error
       && this.renderer.needsCatalogPacking?.((this.pendingSession ?? this.activeSession)?.model);
     if (!this.switching && !this.renderFailure
-      && ((this.isPlaying && !this.catalogWaiting) || packing || this.renderer?.viewAnimating)) {
+      && ((!this.scrubDeferred && ((this.isPlaying && !this.catalogWaiting) || packing)) || this.renderer?.viewAnimating)) {
       this.requestRender();
     }
   }
@@ -927,6 +971,10 @@ export default class App {
       return;
     }
     if (document.hidden || this.contextLost) { this.resetClock(); return; }
+    // Defer date/catalogue work, but invalidations must still repaint the
+    // committed scene after a resize, camera move or option change.
+    const deferred = !!this.scrubDeferred;
+    const frameStart = performance.now();
     // Direct tick/Pixi callers may leave a snapshot from an earlier update.
     // Rollback must use only state captured within this frame transaction.
     this.renderer.commitFrame?.();
@@ -965,7 +1013,7 @@ export default class App {
     }
     catch (error) { fail(error); }
     finally { this.deferReadouts = false; }
-    const session = this.pendingSession ?? this.activeSession;
+    const session = deferred ? this.activeSession : this.pendingSession ?? this.activeSession;
     const sameCatalogue = session && this.renderer.asteroids?.catalogue === session.model;
     const committed = !this.renderFailure && !frameError && drawn !== null && graphicsGeneration === this.rendererGeneration
       && (!this.pendingBundled || this.renderer.asteroids?.catalogue === this.pendingBundled.model)
@@ -977,7 +1025,7 @@ export default class App {
       this.asteroidsDiscovered = this.renderer.frameState?.count ?? 0;
       this.asteroidsVisible = this.renderer.frameState?.visibleCount ?? this.asteroidsDiscovered;
     }
-    if (committed && this.pendingBundled) {
+    if (committed && this.pendingBundled && !deferred) {
       this.renderer.commitCatalogue();
       this.catalogue = this.pendingBundled.model;
       this.pendingBundled = null;
@@ -1015,8 +1063,9 @@ export default class App {
         if (!this.renderFailure) this.requestRender();
       }
     }
-    if (committed && seek && this.pendingSeek?.generation === seek.generation
-      && Object.is(this.jed, seek.target)) this.pendingSeek = null;
+    const committedSeek = committed && !deferred && seek && this.pendingSeek?.generation === seek.generation
+      && Object.is(this.jed, seek.target);
+    if (committedSeek) this.pendingSeek = null;
     this.renderer.commitFrame?.();
     if (!session && this.catalogue && committed && !this.catalogue.firstDraw) {
       this.catalogue.firstDraw = true;
@@ -1028,12 +1077,13 @@ export default class App {
       this.renderStatus();
     }
     if (committed && this.catalogue) this.hasCommittedReadouts = true;
-    if (committed && this.cometsShown && this.cometAcquisition.current?.getObject) {
-      const key = `${this.cometAcquisition.generation}:${Math.floor(this.jed / COMET_WINDOW_BUCKET_DAYS)}`;
+    if (committed && !deferred && !this.pendingSeek && !this.gui?.timeline?.scrubber?.active && this.cometsShown && this.cometAcquisition.current?.getObject) {
+      const key = `${this.cometAcquisition.generation}:${this.seekGeneration}:${Math.floor(this.jed / COMET_WINDOW_BUCKET_DAYS)}`;
       if (this.cometWindowKey !== key) { this.cometWindowKey = key; void this.acquireComets(); }
     }
 
     this.updateGui();
+    if (committedSeek) this.gui?.timeline?.scrubber?.didRender(performance.now() - frameStart);
     // Manual callers (including finite benchmarks) own failure handling. Keep
     // the same throwable boundary after restoring app/graphics state.
     if (frameError && !this.autoRender) throw frameError;
@@ -1050,7 +1100,22 @@ export default class App {
       return;
     }
     if (this.appliedPixelRatio !== this.effectivePixelRatio || this.nativePixelRatio !== (window.devicePixelRatio || 1)) this.resize({ render: false });
-    if (this.catalogOpening) { this.resetClock(); return; }
+    if (this.scrubDeferred || this.catalogOpening) {
+      // A bundled direct seek can change App.jed before its first draw. Repaint
+      // the renderer's committed date, never that superseded intermediate date.
+      const previous = this.pendingBundled?.previous ?? this.renderer.frameState;
+      if (previous) {
+        this._jed = previous.jed;
+        this.elapsed = previous.elapsed;
+      }
+      this.resetClock();
+      if (this.scrubDeferred) {
+        this.renderer.captureFrame(this.frameState);
+        this.renderer.update(this.frameState);
+        return true;
+      }
+      return;
+    }
     const loader = this.catalogLoader;
     const wasWaiting = this.catalogWaiting;
     if (wasWaiting) this.resetClock();

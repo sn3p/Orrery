@@ -30,6 +30,7 @@ export default class Hud {
   }
 
   update(jed, fps, count, ready) {
+    this.timeline?.scrubber?.update(ready);
     if (this.readouts && this.readouts.hidden === ready) this.readouts.hidden = !ready;
     // Match Date's millisecond truncation, including pre-Unix-epoch dates.
     const milliseconds = Math.trunc((jed - UNIX_EPOCH_JULIAN_DATE) * 86400000);

@@ -10,20 +10,24 @@ async function checkStatus(page, retained) {
   const readouts = page.locator('.orrery-readouts');
   assert.equal(await readouts.isVisible(), retained, 'Only committed readouts are visible');
   const box = await status.boundingBox(), identity = await page.locator('.orrery-identity').boundingBox();
-  assert(box.y > page.viewportSize().height / 2, 'Status stays in the bottom area');
+  // Retained controls now include a scrubber. In short viewports the footer
+  // may occupy more than half the screen, but all feedback must remain visible.
+  assert(box.y >= 0, 'Status stays inside the viewport');
+  if (!retained) assert(box.y > page.viewportSize().height / 2, 'Initial status stays in the bottom area');
   assert(box.x + box.width <= page.viewportSize().width - 8 && box.y + box.height <= page.viewportSize().height - 8);
   assert(box.x + box.width < identity.x || box.y + box.height < identity.y, 'Status and identity do not overlap');
   const narrow = page.viewportSize().width <= 860;
-  if (!narrow) {
-    assert(Math.abs(box.x + box.width / 2 - page.viewportSize().width / 2) <= 1,
-      'Desktop feedback is centered in the viewport');
-  }
   if (retained) {
     const data = await readouts.boundingBox();
-    if (narrow) assert.equal(box.y + box.height + 4, data.y, 'Narrow feedback sits immediately above the retained readout');
+    if (narrow) {
+      const scrubber = await page.locator('#orrery-scrubber-row').boundingBox();
+      assert.equal(box.y + box.height + 6, data.y, 'Narrow feedback sits above the readouts');
+      assert.equal(data.y + data.height + 2, scrubber.y, 'Timeline stays below the readouts');
+    }
     else {
       assert(box.x + box.width < data.x || data.x + data.width < box.x, 'Desktop feedback does not overlap retained readouts');
       assert(Math.abs(box.y + box.height - (data.y + data.height)) <= 1, 'Desktop feedback shares the footer baseline');
+      assert(Math.abs(box.x + box.width / 2 - (data.x + data.width + identity.x) / 2) <= 1, 'Status is centered in remaining space');
     }
   }
   assert(await status.evaluate(el => el.scrollWidth <= el.clientWidth), 'Long status wraps inside the viewport');

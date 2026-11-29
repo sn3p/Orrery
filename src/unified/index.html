@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <!-- Safari before 26 has no SVG icons; favicon-32.png is rsvg-convert -w 32 -h 32 favicon.svg. -->
     <link rel="icon" href="<%= require('./favicon-32.png') %>" sizes="32x32" type="image/png" />
@@ -28,6 +28,12 @@
       <nav class="orrery-identity" aria-label="Orrery">
         <button type="button" class="orrery-about" id="orrery-about" aria-label="About Orrery">Orrery</button>
       </nav>
+      <div class="orrery-scrubber-row" id="orrery-scrubber-row" hidden>
+        <div class="orrery-scrubber-track" aria-hidden="true"><span class="orrery-scrubber-fill"></span><span class="orrery-scrubber-guide" hidden></span><span class="orrery-scrubber-thumb"></span></div>
+        <input type="range" id="orrery-scrubber" step="1" aria-label="Simulation date (UTC)" aria-describedby="orrery-scrubber-help" />
+        <span id="orrery-scrubber-target" aria-hidden="true" hidden></span>
+        <span id="orrery-scrubber-help" class="orrery-sr-only">Move through time. Scrubbing pauses playback; release resumes only if it was playing. Use the date button for precise entry.</span>
+      </div>
     </footer>
     <dialog class="orrery-date-dialog" id="orrery-date-dialog" aria-labelledby="orrery-date-title">
       <form class="orrery-date-card" id="orrery-date-form">
@@ -53,7 +59,7 @@
       <form method="dialog" class="orrery-intro-card">
         <h1 class="orrery-dialog-title" id="orrery-intro-title">Orrery</h1>
         <p>Explore the Solar System in <span class="orrery-intro-renderers" id="orrery-intro-renderers" role="group" aria-label="Renderer"><button type="button" class="orrery-intro-action orrery-intro-renderer" data-renderer="three" aria-pressed="false">3D</button> or <button type="button" class="orrery-intro-action orrery-intro-renderer" data-renderer="pixi" aria-pressed="false">2D</button></span>. Numbered minor planets appear as their discovery dates are reached; new discoveries glow green. Choose comets separately in Options.</p>
-        <p>Pause playback or select the <button type="button" class="orrery-intro-action" id="orrery-intro-date">date</button> to jump in time. Scroll to zoom; on touch screens, drag vertically to zoom in 2D or drag to orbit in 3D.</p>
+        <p>Scrub through time, pause playback or select the <button type="button" class="orrery-intro-action" id="orrery-intro-date">date</button> to jump precisely. Scroll to zoom; on touch screens, drag vertically to zoom in 2D or drag to orbit in 3D.</p>
         <p>Open <button type="button" class="orrery-intro-action" id="orrery-intro-options" aria-label="Open options">[+] options</button> to choose objects, <button type="button" class="orrery-intro-action" id="orrery-intro-glossary" aria-haspopup="dialog" aria-controls="orrery-glossary">minor-planet groups</button> and paths. Set a negative speed to rewind. The count includes only minor planets with known discovery dates in the selected groups.</p>
         <p>Positions are modelled, not live observations. Asteroids follow approximate fixed orbits; comets follow JPL Horizons predictions.</p>
         <p>Planets are reference bodies independent of discovery dates. When included, Ceres, Pluto, Haumea, Makemake and Eris are labelled as dwarf planets. Named dwarf planets are excluded from the asteroid count. The compact orbit model is checked against JPL Horizons from 1800 to 2100; other dates use approximate extrapolation.</p>

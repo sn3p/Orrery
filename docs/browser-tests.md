@@ -250,7 +250,12 @@ The former third Chromium shard alone had inconsistent gains because native
 sharding divides by case count, not duration; these projections use actual
 native assignments instead of assuming equal workloads.
 
-Both browser jobs install through `.github/actions/browser-setup`. Hosted
+Pages browser jobs install through `.github/actions/browser-setup`. All browser
+jobs, including comet-directory acceptance, pin `ubuntu-24.04` rather than following
+`ubuntu-latest`. A failed Ubuntu26 runner fetched only Microsoft apt indexes,
+leaving the Ubuntu browser dependencies unavailable; another runner on the same
+image succeeded. The pin contains that image-transition risk, not a Playwright
+compatibility issue or a demonstrated permanent infrastructure fix. Hosted
 runners take their Ubuntu mirror from `/etc/apt/apt-mirrors.txt`, and both the
 EC2 and Azure mirrors have served packages at about 100 kB/s; five of 77 runs
 had a job killed by its 20-minute timeout mid-download. The action caches the
