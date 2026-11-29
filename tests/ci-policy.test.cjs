@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { execFile, execFileSync } = require('node:child_process');
-const { promisify } = require('node:util');
+const { execFileSync } = require('node:child_process');
 const { plan, selection, fixtureKeys, mode } = require('./ci-policy.cjs');
 const { fromEvent, changedFiles } = require('../scripts/ci-plan.cjs');
 const { verify } = require('../scripts/ci-gate.cjs');
@@ -244,7 +243,7 @@ test('planner CLI handles real PR divergence, rename/delete, push, missing histo
   }
 });
 
-test('native selection retains core in Chromium, smoke in other engines and two independent standalone cases', async () => {
+test('native selection retains core in Chromium, smoke in other engines and two independent standalone cases', t => {
   const cli = require.resolve('@playwright/test/cli');
   const list = (groups, runMode, args) => [process.execPath, [cli, 'test', '--list', '--reporter=json', ...args], {
     encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
@@ -259,11 +258,25 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     visit(JSON.parse(stdout)); return rows;
   };
   const discover = (groups, runMode = 'full', ...args) => parse(execFileSync(...list(groups, runMode, args)));
-  // One listing per workflow job; they are independent processes, so run them together.
-  const discoverJobs = (groups, runMode, jobs) => Promise.all(jobs.map(async job =>
-    parse((await promisify(execFile)(...list(groups, runMode, [`--project=${job.project}`, `--shard=${job.shard}`]))).stdout)));
+  // Each workflow job's share of the duration-based assignment, exactly as the
+  // job obtains it: scripts/ci-shard.cjs writes the list and the real CLI must
+  // resolve it to the assigned cases. One unfiltered listing per project.
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-policy-shards-'));
+  t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+  const discoverJobs = (groups, runMode, jobs) => {
+    const { discover: discoverCases } = require('./ci-shards.cjs');
+    const { select } = require('../scripts/ci-shard.cjs');
+    const env = list(groups, runMode, [])[2].env, inventory = new Map();
+    const find = (project, { args = [] } = {}) => {
+      if (args.length) return discoverCases(project, { args, env });
+      if (!inventory.has(project)) inventory.set(project, discoverCases(project, { env }));
+      return inventory.get(project);
+    };
+    return jobs.map(job => select(job.project, job.shard, { output: path.join(output, `${job.id}.txt`), find }).mine.cases
+      .map(row => ({ title: row.titlePath.at(-1), project: job.project })));
+  };
   const core = discover('core');
-  assert.equal(core.length, 51);
+  assert.equal(core.length, 53);
   assert(core.some(row => row.title.startsWith('time scrubber')));
   assert(core.some(row => row.project === 'chromium' && row.title.startsWith('comet selection')));
   for (const browser of ['firefox', 'webkit']) {
@@ -278,7 +291,7 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     assert(ui.some(row => row.project === browser && row.title === 'pixel ratio and display transitions'));
     assert(ui.some(row => row.project === browser && row.title.startsWith('preview footer')));
   }
-  const full = discover('full'); assert.equal(full.length, 187);
+  const full = discover('full'); assert.equal(full.length, 193);
   assert(full.some(row => row.title.includes('configured promotion')));
   assert(full.some(row => row.title.includes('benchmark CLI provenance')));
   // Follow actual workflow outputs through native discovery and its shards.
@@ -295,15 +308,13 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     assert.equal(cases.length, 2); assert(cases.every(row => row.tags.includes('smoke')));
   }
   const identity = row => `${row.project}: ${row.title}`;
-  const [routineJobs, smallestJobs] = await Promise.all([
-    discoverJobs(routine.groups, routine.mode, routine.matrix.include),
-    discoverJobs('core', 'pr', routine.matrix.include),
-  ]);
+  const routineJobs = discoverJobs(routine.groups, routine.mode, routine.matrix.include);
+  const smallestJobs = discoverJobs('core', 'pr', routine.matrix.include);
   const sharded = routineJobs.flat();
   assert.deepEqual(sharded.map(identity).sort(), expected.map(identity).sort());
   assert.equal(new Set(sharded.map(identity)).size, expected.length);
   // Even the smallest selection gives every routine browser job work. Full-mode
-  // shards are checked the same way in harness.test.cjs.
+  // shards are checked the same way in ci-shards.test.cjs.
   routine.matrix.include.forEach((job, i) => assert(smallestJobs[i].length > 0, job.name));
   // Draft jobs must remain an exact subset of the routine jobs. Reuse the
   // existing native core listings instead of spawning more discovery processes.

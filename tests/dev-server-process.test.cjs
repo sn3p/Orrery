@@ -77,3 +77,35 @@ for (const ending of ['execFile timeout', 'SIGTERM', 'browser failure']) {
     assert.match(fs.readFileSync(logFile, 'utf8'), /retained descendant diagnostic/);
   });
 }
+
+test('next-dev waits keep polling in a reloaded document whose bundle has not run', () => {
+  const vm = require('node:vm');
+  const { probe } = require('./next-dev.cjs');
+  const evaluate = (predicate, window, ...args) => vm.runInNewContext(`(${predicate})(...args)`, { window, args });
+  // Nightly 46141818179: the former wait named the probe as a bare identifier,
+  // which throws in that document and rejected page.waitForFunction. This first
+  // assertion shows the harness reproduces that; the loop then holds every
+  // predicate the test actually polls to returning false there instead.
+  assert.throws(() => evaluate(previous => previewProbe.reloaded && previewProbe.documentId !== previous, {}, 'first'),
+    /previewProbe is not defined/);
+  for (const [name, predicate] of Object.entries(probe)) assert.equal(evaluate(predicate, {}, 'first'), false, name);
+  const loaded = previewProbe => ({ previewProbe });
+  assert.equal(evaluate(probe.value, loaded({ value: 'first edit' }), 'first edit'), true);
+  assert.equal(evaluate(probe.value, loaded({ value: 'initial' }), 'first edit'), false);
+  assert.equal(evaluate(probe.reloaded, loaded({ reloaded: true, documentId: 'second' }), 'first'), true);
+  assert.equal(evaluate(probe.reloaded, loaded({ reloaded: true, documentId: 'first' }), 'first'), false, 'Still the edited document');
+  assert.equal(evaluate(probe.reloaded, loaded({ documentId: 'second' }), 'first'), false, 'A reload without the unaccepted edit');
+  assert.equal(evaluate(probe.retained, loaded({ reloaded: true })), true);
+  assert.equal(evaluate(probe.retained, loaded({})), false);
+  assert.equal(evaluate(probe.sceneComplete, loaded({ app: {} })), false);
+  assert.equal(evaluate(probe.sceneComplete, loaded({ app: { catalogLoader: { sceneComplete: () => false } } })), false);
+  assert.equal(evaluate(probe.sceneComplete, loaded({ app: { catalogLoader: { sceneComplete: () => true } } })), true);
+  const source = fs.readFileSync(require.resolve('./next-dev.cjs'), 'utf8');
+  assert(!/waitForFunction\((?!probe\.)[^\n]*previewProbe/.test(source), 'Every wait on the probe uses a reload-tolerant predicate');
+  // Run 45964017386: the dev server watches dist and reloads the page when the
+  // retired-payload check writes there, destroying a document read in flight.
+  const read = source.indexOf(`page.$$eval('link[rel="icon"]'`);
+  assert(read > 0 && read < source.indexOf(`fs.writeFileSync('dist/'`), 'The document is read before dist is modified');
+  assert.equal(source.slice(source.indexOf(`fs.writeFileSync('dist/'`)).search(/page\.(?:\$\$?eval|evaluate|waitForFunction|locator)\(/), -1,
+    'No document evaluation follows the dist changes');
+});

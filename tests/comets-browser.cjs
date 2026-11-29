@@ -10,10 +10,19 @@ async function routeFiles(page, root) {
   await routeAppFiles(page, root);
 }
 
+// Each panel suite opens its own pages; the scientific-position sequence owns
+// one page from first draw to disposal. They are independent of one another.
+// Two cases per renderer keep each well inside its time limit while preparing
+// the site only twice: "options" also runs the short positions sequence.
+const panelGroups = [['options', 'options-feedback'], ['chooser', 'comet-chooser'], ['chooser', 'info-dialogs'],
+  ['options', 'options-help'], ['options', 'asteroid-count']];
+const panelSuites = part => panelGroups.filter(([group]) => part === 'all' || part === group).map(([, suite]) => suite);
+
 async function run({browser, name, output = '.context/comet-browser', part = 'all', rendererIds = ['three', 'pixi']}) {
-  assert(['all', 'selection', 'controls', 'lifecycle'].includes(part), 'Unknown comet test part');
+  assert(['all', 'selection', 'options', 'chooser', 'lifecycle'].includes(part), 'Unknown comet test part');
   assert(rendererIds.length && rendererIds.every(id => ['three', 'pixi'].includes(id)), 'Unknown renderer');
-  const controls = part === 'all' || part === 'controls' ? rendererIds : [];
+  const panels = panelSuites(part), positions = part === 'all' || part === 'options';
+  const controls = panels.length || positions ? rendererIds : [];
   const lifecycle = part === 'all' || part === 'lifecycle' ? rendererIds : [];
   const root = path.resolve(output, 'site');
   const starters = await require('./comet-starters.cjs')();
@@ -25,11 +34,10 @@ async function run({browser, name, output = '.context/comet-browser', part = 'al
     await require('./comet-history-browser.cjs')(browser, root);
   }
   for (const renderer of controls) {
-    await require('./options-feedback.cjs')(browser, root, renderer);
-    await require('./comet-chooser.cjs')(browser, root, renderer);
-    await require('./info-dialogs.cjs')(browser, root, renderer);
-    await require('./options-help.cjs')(browser, root, renderer);
-    await require('./asteroid-count.cjs')(browser, path.resolve('dist'), renderer);
+    for (const suite of panels) {
+      await require(`./${suite}.cjs`)(browser, suite === 'asteroid-count' ? path.resolve('dist') : root, renderer);
+    }
+    if (!positions) continue;
     const page = await browser.newPage({viewport:{width:1280,height:800},deviceScaleFactor:2});
     const errors=[];
     page.on('pageerror', e=>errors.push(e.message));
@@ -539,5 +547,5 @@ async function run({browser, name, output = '.context/comet-browser', part = 'al
   }
   console.log(`${name}: comet ${part} (${rendererIds.join(", ")}) passed`);
 }
-module.exports={run,routeFiles};
+module.exports={run,routeFiles,panelSuites};
 if(require.main===module) require('./standalone.cjs').run(run);

@@ -21,7 +21,8 @@ production build, select additional groups explicitly:
 ```sh
 ORRERY_TEST_MODE=pr ORRERY_TEST_GROUPS=core,ui npx playwright test
 ORRERY_TEST_GROUPS=core,graphics,data npx playwright test
-ORRERY_TEST_GROUPS=full npx playwright test --project=webkit --shard=1/5
+ORRERY_TEST_GROUPS=full node scripts/ci-shard.cjs webkit 1/5   # writes .context/shard-tests.txt
+ORRERY_TEST_GROUPS=full npx playwright test --project=webkit --test-list=.context/shard-tests.txt
 npx playwright test --list
 npx playwright show-report .context/playwright-report
 ```
@@ -159,8 +160,8 @@ Playwright reports are ignored by Git in ordinary clones too.
 
 Readiness events, nightly and manual runs use four Chromium, three Firefox and five
 WebKit shards plus one Chromium-only job. Every native test is retained; the
-partition tests verify that each appears in exactly one shard, with no empty
-jobs. Follow-up ready PR updates and master pushes use three Chromium shards,
+partition tests verify through Playwright's own discovery that each appears in
+exactly one shard, with no empty jobs. Follow-up ready PR updates and master pushes use three Chromium shards,
 Firefox/WebKit smoke and one Chromium-only job. Drafts use three Chromium core
 shards and Chromium-only, with no Firefox/WebKit jobs. The independent clean-checkout job retains its
 two cases in every code budget, either executed here or verified in the reused run.
@@ -230,25 +231,70 @@ coverage, not another exhaustive pass. A full and routine run can overlap.
 Nightly/manual runs retain exhaustive coverage, including browser combinations
 omitted by the routine budget.
 
-The shard counts were evaluated using native Playwright `--list --shard` output
-and recorded individual test durations from three passing hosted runs:
+### Shard assignment by recorded duration
 
-| Run | Previous slowest shard (3/2/4) | Projected slowest shard (4/3/5) |
-| --- | --- | --- |
-| [PR111 full run](https://github.com/sn3p/Orrery/actions/runs/45162213280) | 430 s | 300 s |
-| [November 22 nightly](https://github.com/sn3p/Orrery/actions/runs/45017531787) | 493 s | 359 s |
-| [PR112 full run, including startup switching](https://github.com/sn3p/Orrery/actions/runs/45175465041) | 481 s | 404 s |
+Playwright's native `--shard` divides the file order into equal case counts.
+`browser.spec.cjs` sorts first and holds nearly every expensive case, while
+`switching.spec.cjs` holds 22 cases of a few seconds each. Across the 14
+successful full runs of 23–29 November 2026 the slowest shard therefore carried
+1.9× (Chromium), 2.0× (Firefox) and 2.1× (WebKit) the mean test time of its
+engine, and that one shard decided when the `CI` check finished.
 
-The first two samples predate the startup-switching tests added by PR112.
-Replaying the current 166-case suite from PR112 suggests about 77 seconds less
-on the critical test path. These are sums of recorded test durations, not
-measured new end-to-end times. Three extra runner setups increase aggregate
-runner time; queueing and fixture preparation still
-contribute to elapsed time. Browser-shard installation was 17–38 s in the first two samples,
-so the package cache and installed graphics environment are left unchanged.
-The former third Chromium shard alone had inconsistent gains because native
-sharding divides by case count, not duration; these projections use actual
-native assignments instead of assuming equal workloads.
+Each browser job now runs `node scripts/ci-shard.cjs <project> <n/total>`
+before its tests. The script
+
+1. lists the cases selected for that job with `playwright test --list`, under
+   the same groups, mode and reused-coverage environment as the run itself;
+2. assigns them to the engine's jobs, longest recorded duration first into the
+   lightest job, with name and job number breaking ties, so every job derives
+   the identical partition on its own;
+3. writes its share to `.context/shard-tests.txt` for `--test-list`; and
+4. asks Playwright to resolve that file and fails unless it yields exactly the
+   assigned cases. A title Playwright could not match can therefore not leave a
+   test out of a green job.
+
+The job counts are unchanged. Durations come from `tests/shard-timings.json`,
+the median passing duration of each case per engine over the hosted runs named
+in its `sources` (run, revision, runner environment). A case without a recorded
+duration, such as a new or renamed test, is still assigned. It takes the same
+case's duration in another engine or, failing that, the 90th percentile of its
+engine, so its job is lighter than predicted rather than the slowest one. A
+missing or damaged timing file likewise assigns every case from a default
+estimate and reports the problem; it never removes a test.
+
+The report job compares the prediction with the run: predicted and observed
+seconds per shard, slowest over mean, cases without a recorded duration, and
+selected cases with no or more than one result. It appears in the run summary
+and as `shard-report.json` in the `shard-timings` artifact. It is evidence, not
+a gate: one run above 1.25 is noise, and the row is only marked. When runs keep
+being marked, or cases are listed as unmeasured, refresh the recorded durations
+from one or more successful full runs (nightly, manual or readiness) on the
+current suite:
+
+```sh
+npm run test:rebalance -- <run id> [<run id>...]
+```
+
+This downloads those runs' blob reports with `gh`, rewrites
+`tests/shard-timings.json`, drops recorded cases that no longer exist and lists
+current cases that remain unmeasured. It refuses runs that measure fewer of the
+current cases than the file already does (a routine, draft or failed run), so a
+partial run cannot replace known durations with estimates. Commit the result. `ci-shards.test.cjs`
+fails when the committed file is invalid or predicts a shard more than 1.25×
+its engine's mean; the latter means a single case has outgrown its shard and
+should be split. Renaming or adding a case needs no timing edit: it runs with
+an estimate and is listed as unmeasured until the next refresh.
+
+The durations committed with this change were recorded on `ubuntu-26.04`
+runners, before browser jobs were pinned to `ubuntu-24.04`. Balance depends on
+relative durations, but the pinned image has not confirmed it yet: the hosted
+effect of this assignment is unmeasured until successful full runs exist on the
+pinned image. Simulated on recorded reports (assigning from one nightly,
+scoring against another), slowest over mean was 1.03–1.07 per engine.
+
+The earlier 3/2/4 → 4/3/5 job-count change was justified by replaying recorded
+durations through native assignments; its projected saving was never measured
+on hosted runs and is superseded by this section.
 
 Pages browser jobs install through `.github/actions/browser-setup`. All browser
 jobs, including comet-directory acceptance, pin `ubuntu-24.04` rather than following
@@ -284,8 +330,7 @@ failure traces. HTML is generated once centrally in CI. The report job merges
 available reports even after test failure;
 it is diagnostic rather than a replacement for the test/deployment gate.
 
-Hosted timing for the new partition remains to be measured; do not treat the
-projection as a guaranteed runtime. Nightly failures still require triage.
+Nightly failures still require triage.
 New tests should identify the unique regression boundary they cover; large
 parameter matrices belong in the relevant extended group. Inspect native step
 and job durations when any new case exceeds roughly 30 seconds. Keep stateful

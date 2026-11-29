@@ -207,10 +207,29 @@ async function discover(...args) {
   return rows;
 }
 
-test('native discovery preserves coverage and each browser shard partitions it exactly once', async () => {
+test('split comet cases together run every former controls suite exactly once', () => {
+  const { panelSuites } = require('./comets-browser.cjs');
+  // The former single "controls" case ran these five suites, then the positions sequence.
+  const former = ['options-feedback', 'comet-chooser', 'info-dialogs', 'options-help', 'asteroid-count'];
+  assert.deepEqual(panelSuites('all'), former);
+  const scheduled = ['options', 'chooser'].flatMap(part => panelSuites(part));
+  assert.deepEqual([...scheduled].sort(), [...former].sort());
+  assert.deepEqual(panelSuites('options'), ['options-feedback', 'options-help', 'asteroid-count']);
+  for (const part of ['selection', 'lifecycle']) assert.deepEqual(panelSuites(part), []);
+  for (const suite of former) assert.equal(typeof require(`./${suite}.cjs`), 'function', suite);
+  // Exactly these parts are scheduled, per renderer, by the native spec, and
+  // the positions sequence runs in exactly one of them.
+  const spec = fs.readFileSync(path.join(__dirname, 'playwright/browser.spec.cjs'), 'utf8');
+  assert.deepEqual([...spec.matchAll(/\['(\w+)', 'comet [^']+'\]/g)].map(match => match[1]), ['options', 'chooser']);
+  const suite = fs.readFileSync(path.join(__dirname, 'comets-browser.cjs'), 'utf8');
+  assert.match(suite, /positions = part === 'all' \|\| part === 'options';/);
+});
+
+test('native discovery preserves the complete case inventory of every project', async () => {
   const all = await discover();
   const required = ['historical fixture assets', 'preview entry', 'preview footer loading', 'atomic date seeks', 'first-visit introduction', 'main playback and date controls', 'promoted root', 'configured promotion', 'default indexed catalogue', 'development texture lifecycle', 'raw App lifecycle', 'comet selection persistence, races and history',
-    ...['three', 'pixi'].flatMap(renderer => [`comet controls, scientific positions and populations (${renderer})`,
+    ...['three', 'pixi'].flatMap(renderer => [`comet options feedback, populations and scientific positions (${renderer})`,
+      `comet chooser and information dialogs (${renderer})`,
       `comet acquisition, replacement and public startup (${renderer})`]), 'named planets and dwarfs',
     ...['unified'].flatMap(app => ['GPU numerics', 'rendering, readouts', 'options controls',
       'pixel ratio and display transitions', 'texture recovery', 'benchmark frames'].map(title => `${app} / ${title}`))];
@@ -218,20 +237,16 @@ test('native discovery preserves coverage and each browser shard partitions it e
   const catalogueChromium = ['catalogue benchmark completion', 'catalogue configured preview development'];
   for (const browser of ['chromium', 'firefox', 'webkit']) {
     const cases = all.filter(row => row.project === browser);
-    assert.equal(cases.length, 58);
+    assert.equal(cases.length, 60);
     for (const renderer of ['pixi', 'three']) {
       assert.equal(cases.filter(row => row.title.includes(`time scrubber previews, loading races and accessible controls (${renderer})`)).length, 1);
     }
     assert.equal(cases.filter(row => row.title.includes('Three ')).length, 5);
     assert.equal(cases.filter(row => row.title.includes('Renderer switching ')).length, 22);
     for (const title of [...required, ...catalogue]) assert.equal(cases.filter(row => row.title.includes(title)).length, 1, `${browser}: ${title}`);
-    // Partition exactly as the nightly/manual workflow matrix shards it.
+    // ci-shards.test.cjs partitions this inventory as the workflow matrix does.
     const count = plan([], { full: true }).matrix.include.filter(job => job.project === browser).length;
     assert(count > 1, `${browser}: full mode must shard`);
-    const shards = await Promise.all(Array.from({ length: count }, (_, i) => discover(`--project=${browser}`, `--shard=${i + 1}/${count}`)));
-    assert(shards.every(shard => shard.length > 0));
-    assert.deepEqual(shards.flat().map(row => row.id).sort(), cases.map(row => row.id).sort());
-    assert.equal(new Set(shards.flat().map(row => row.id)).size, cases.length);
   }
   const chromiumOnly = all.filter(row => row.project === 'chromium-only');
   assert.equal(chromiumOnly.length, 13);

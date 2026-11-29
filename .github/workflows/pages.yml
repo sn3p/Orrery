@@ -238,10 +238,17 @@ jobs:
           name: browser-fixtures
           path: .context/test-fixtures
 
+      # Native --shard splits the file order by case count. Each job instead
+      # takes its share of one deterministic, duration-based assignment.
+      - name: Assign this shard's cases from recorded durations
+        run: node scripts/ci-shard.cjs "${{ matrix.project }}" "${{ matrix.shard }}"
+        env:
+          BROWSERS: ${{ matrix.browser }}
+
       - name: Run browser regressions
         run: |
           ORRERY_PREBUILT_FIXTURES="$PWD/.context/test-fixtures" \
-            xvfb-run -a npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}"
+            xvfb-run -a npx playwright test --project="${{ matrix.project }}" --test-list=.context/shard-tests.txt
         env:
           BROWSERS: ${{ matrix.browser }}
           ORRERY_TEST_GRAPHICS: mesa
@@ -374,6 +381,24 @@ jobs:
           name: browser-test-report
           include-hidden-files: true
           path: .context/playwright-report
+      # Informational: an uneven or unmeasured shard is reported, never failed,
+      # and an error in the comparison itself must not turn a passing run red.
+      - name: Compare predicted and observed shard loads
+        continue-on-error: true
+        run: node scripts/ci-timings.cjs report .context/playwright-blob
+        env:
+          CI_MATRIX: ${{ needs.plan.outputs.matrix }}
+          ORRERY_TEST_GROUPS: ${{ needs.plan.outputs.groups }}
+          ORRERY_TEST_MODE: ${{ needs.plan.outputs.mode }}
+          ORRERY_PREVIOUS_COVERAGE: ${{ needs.plan.outputs.previous }}
+      - name: Upload shard timing evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shard-timings
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: .context/shard-report
 
   ci:
     name: CI
