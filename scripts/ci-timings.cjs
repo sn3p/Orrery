@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { assign, delimiter, discover, key, loadTimings, timingsFile, validate } = require('../tests/ci-shards.cjs');
+const { assign, delimiter, discover, key, loadTimings, rebalanceCommand, timingsFile, unmeasuredNotice, validate } = require('../tests/ci-shards.cjs');
 
 const projects = ['chromium', 'firefox', 'webkit', 'chromium-only'];
 const round = seconds => Math.round(seconds * 10) / 10;
@@ -82,7 +82,7 @@ function combine(blobs) {
 
 function record(runs, { output = timingsFile, find = discover, read = readBlob, download = (run, directory) =>
   execFileSync('gh', ['run', 'download', String(run), '--pattern', 'playwright-blob-*', '--dir', directory], { stdio: 'inherit' }) } = {}) {
-  if (!runs.length || runs.some(run => !/^[1-9][0-9]*$/.test(run))) throw new Error('Usage: npm run test:rebalance -- <successful full run id>...');
+  if (!runs.length || runs.some(run => !/^[1-9][0-9]*$/.test(run))) throw new Error(`Usage: ${rebalanceCommand}`);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-shard-timings-'));
   try {
     const blobs = runs.flatMap(run => {
@@ -105,11 +105,12 @@ function record(runs, { output = timingsFile, find = discover, read = readBlob, 
         if (!current.has(name)) { delete data.engines[project][name]; dropped.push(`${project}: ${name}`); }
       }
       for (const name of current) if (data.engines[project]?.[name] === undefined) unmeasured.push(`${project}: ${name}`);
-      // A routine, draft or failed run measures only part of the suite. Writing
-      // it would replace known durations of current cases with estimates.
-      const measured = cases => [...current].filter(name => cases?.[name] !== undefined).length;
-      if (measured(data.engines[project]) < measured(previous.engines[project])) {
-        throw new Error(`${project}: these runs measure ${measured(data.engines[project])} current cases, the recorded timings ${measured(previous.engines[project])}. `
+      // A routine, draft or failed run does not measure every case. Writing it
+      // would replace a known duration with an estimate, so compare the cases
+      // themselves: an equal count can hide one lost and one gained.
+      const lost = [...current].filter(name => previous.engines[project]?.[name] !== undefined && data.engines[project]?.[name] === undefined).sort();
+      if (lost.length) {
+        throw new Error(`${project}: these runs have no passing result for ${lost.length} case(s) with a recorded duration (${lost.slice(0, 3).join('; ')}${lost.length > 3 ? '; …' : ''}). `
           + 'Use successful full runs (nightly, manual or readiness).');
       }
     }
@@ -145,7 +146,7 @@ function compare(matrix, blobs, { timings = loadTimings(), find = discover } = {
     engines.push({ project, shards: rows, slowestOverMean: count > 1 && mean > 0 ? Math.round(Math.max(...loads) / mean * 100) / 100 : null,
       unmeasured, missing: missing.sort(), repeated: repeated.sort() });
   }
-  const durations = Object.fromEntries(Object.entries(observed).map(([project, cases]) => [project, Object.fromEntries(
+  const durations = Object.fromEntries(engines.filter(engine => observed[engine.project]).map(engine => [engine.project, observed[engine.project]]).map(([project, cases]) => [project, Object.fromEntries(
     Object.entries(cases).filter(([, results]) => results.length === 1 && results[0].status === 'passed')
       .sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, [result]]) => [name, round(result.seconds)]))]));
   const first = blobs[0] || {};
@@ -173,7 +174,7 @@ function markdown(report) {
     if (rows.length) lines.push('', title, ...rows);
   };
   if (report.problem) lines.push('', `Recorded durations unavailable: ${report.problem}`);
-  list('Cases without a recorded duration (conservative estimate used). Refresh with `npm run test:rebalance -- <full run id>`:', engine => engine.unmeasured);
+  lines.push(...unmeasuredNotice(report.engines.flatMap(engine => engine.unmeasured.map(name => `${engine.project}${delimiter}${name}`))));
   list('Selected cases with no result in this run:', engine => engine.missing);
   list('Cases with more than one result in this run:', engine => engine.repeated);
   return `${lines.join('\n')}\n`;

@@ -1,7 +1,7 @@
 // Write the --test-list for one browser job: node scripts/ci-shard.cjs <project> <current/total>
 const fs = require('node:fs');
 const path = require('node:path');
-const { assign, discover, loadTimings, parseShard, testList } = require('../tests/ci-shards.cjs');
+const { assign, discover, loadTimings, parseShard, testList, unmeasuredNotice } = require('../tests/ci-shards.cjs');
 
 function select(project, shard, { output = '.context/shard-tests.txt', timings = loadTimings(), find = discover } = {}) {
   const { current, total } = parseShard(shard);
@@ -26,11 +26,7 @@ function summary({ project, shard, cases, assignment, mine }) {
   const lines = [`### ${project} shard ${shard}: ${mine.cases.length} of ${cases} cases, predicted ${Math.round(mine.seconds)} s`, '',
     `Predicted seconds per shard: ${loads.join(' / ')}.`];
   if (assignment.problem) lines.push('', `Recorded durations unavailable (${assignment.problem}); every case is assigned from a default estimate.`);
-  const unmeasured = mine.cases.filter(row => !row.measured);
-  if (unmeasured.length) {
-    lines.push('', `${unmeasured.length} case(s) here have no recorded duration and use a conservative estimate. Refresh with \`npm run test:rebalance\`:`,
-      ...unmeasured.map(row => `- ${row.key} (${Math.round(row.seconds)} s)`));
-  }
+  lines.push(...unmeasuredNotice(mine.cases.filter(row => !row.measured).map(row => `${row.key} (${Math.round(row.seconds)} s)`)));
   return `${lines.join('\n')}\n`;
 }
 

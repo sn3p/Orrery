@@ -243,7 +243,7 @@ test('planner CLI handles real PR divergence, rename/delete, push, missing histo
   }
 });
 
-test('native selection retains core in Chromium, smoke in other engines and two independent standalone cases', async t => {
+test('native selection retains core in Chromium, smoke in other engines and two independent standalone cases', t => {
   const cli = require.resolve('@playwright/test/cli');
   const list = (groups, runMode, args) => [process.execPath, [cli, 'test', '--list', '--reporter=json', ...args], {
     encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
@@ -308,10 +308,8 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     assert.equal(cases.length, 2); assert(cases.every(row => row.tags.includes('smoke')));
   }
   const identity = row => `${row.project}: ${row.title}`;
-  const [routineJobs, smallestJobs] = await Promise.all([
-    discoverJobs(routine.groups, routine.mode, routine.matrix.include),
-    discoverJobs('core', 'pr', routine.matrix.include),
-  ]);
+  const routineJobs = discoverJobs(routine.groups, routine.mode, routine.matrix.include);
+  const smallestJobs = discoverJobs('core', 'pr', routine.matrix.include);
   const sharded = routineJobs.flat();
   assert.deepEqual(sharded.map(identity).sort(), expected.map(identity).sort());
   assert.equal(new Set(sharded.map(identity)).size, expected.length);

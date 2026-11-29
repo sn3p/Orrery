@@ -381,8 +381,10 @@ jobs:
           name: browser-test-report
           include-hidden-files: true
           path: .context/playwright-report
-      # Informational: an uneven or unmeasured shard is reported, never failed.
+      # Informational: an uneven or unmeasured shard is reported, never failed,
+      # and an error in the comparison itself must not turn a passing run red.
       - name: Compare predicted and observed shard loads
+        continue-on-error: true
         run: node scripts/ci-timings.cjs report .context/playwright-blob
         env:
           CI_MATRIX: ${{ needs.plan.outputs.matrix }}

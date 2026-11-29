@@ -108,4 +108,13 @@ function discover(project, { args = [], env = process.env, execute = execFileSyn
   return rows;
 }
 
-module.exports = { timingsFile, delimiter, key, validate, loadTimings, estimate, assign, testList, parseShard, discover };
+// One wording, and one command, wherever unmeasured cases are reported.
+const rebalanceCommand = 'npm run test:rebalance -- <full run id>...';
+function unmeasuredNotice(names) {
+  if (!names.length) return [];
+  return ['', `${names.length} case(s) have no recorded duration and use a conservative estimate. Refresh with \`${rebalanceCommand}\`:`,
+    ...names.map(name => `- ${name}`)];
+}
+
+module.exports = { timingsFile, delimiter, key, validate, loadTimings, estimate, assign, testList, parseShard, discover,
+  rebalanceCommand, unmeasuredNotice };

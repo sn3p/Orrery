@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { plan } = require('./ci-policy.cjs');
-const { assign, discover, estimate, key, loadTimings, parseShard, testList, timingsFile, validate } = require('./ci-shards.cjs');
+const { assign, discover, estimate, key, loadTimings, parseShard, rebalanceCommand, testList, timingsFile, unmeasuredNotice, validate } = require('./ci-shards.cjs');
 const { select, summary } = require('../scripts/ci-shard.cjs');
 const { combine, compare, imbalance, markdown, ownReports, readBlob, record } = require('../scripts/ci-timings.cjs');
 
@@ -237,16 +237,17 @@ test('the rebalance command rewrites timings against the current inventory', () 
     // A later run that measures fewer of the current cases (routine, draft or
     // failed) is refused, and the recorded timings stay as they were.
     const before = fs.readFileSync(output, 'utf8');
-    assert.throws(() => record(['8'], options), /firefox: these runs measure 0 current cases, the recorded timings 1\. Use successful full runs/);
-    reports[8][0].results.push({ title: 'one-failed', seconds: 1 });
+    assert.throws(() => record(['8'], options), /firefox: these runs have no passing result for 1 case\(s\) with a recorded duration \(a\.spec\.cjs › one\)\. Use successful full runs/);
+    // The same number of measured cases is not enough: here "added" gains a
+    // duration while the failed "one" would lose the one it has.
     reports[7][0].results[0].status = 'failed';
-    assert.throws(() => record(['7'], options), /chromium: these runs measure 0 current cases, the recorded timings 1/);
-    assert.equal(fs.readFileSync(output, 'utf8'), before);
-    // Measuring more is accepted: the added case now has a duration.
-    reports[7][0].results[0].status = 'passed';
     reports[7][0].results.push({ title: 'added', seconds: 5 });
+    assert.throws(() => record(['7'], options), /chromium: these runs have no passing result for 1 case\(s\) with a recorded duration \(a\.spec\.cjs › one\)/);
+    assert.equal(fs.readFileSync(output, 'utf8'), before);
+    // With every recorded case passing again, the added case gains its duration.
+    reports[7][0].results[0].status = 'passed';
     assert.deepEqual(record(['7'], options).unmeasured, []);
-    assert.equal(loadTimings(output).engines.chromium['a.spec.cjs › added'], 5);
+    assert.deepEqual(loadTimings(output).engines.chromium, { 'a.spec.cjs › added': 5, 'a.spec.cjs › one': 10 });
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -272,12 +273,19 @@ test('the balance report compares prediction with this run and only marks an une
   assert.deepEqual(chromium.repeated, []);
   assert.equal(firefox.slowestOverMean, null, 'A single job has no balance to report');
   assert.deepEqual(report.durations.chromium, { [name('one')]: 100, [name('three')]: 19, [name('two')]: 31 });
+  assert.deepEqual(Object.keys(report.durations), ['chromium', 'firefox'], 'Only projects of the shard matrix; not the standalone report');
   assert.equal(report.run, 7);
   assert.equal(report.sha, sha);
   const text = markdown(report);
   assert.match(text, /\| chromium \| 70 \/ 60 \| 31 \/ 119 \| 1\.59 \| above 1\.25; 1 unmeasured; 1 not executed \|/);
   assert.match(text, /\| firefox \| 40 \| 9 \| n\/a \| 1 unmeasured \|/);
-  assert.match(text, /npm run test:rebalance/);
+  // The per-shard summary and the run report word unmeasured cases identically.
+  const notice = unmeasuredNotice(['x'])[1];
+  assert.match(notice, new RegExp(rebalanceCommand.replace(/[.<>]/g, '\\$&')));
+  assert(text.includes(unmeasuredNotice(['chromium › ' + name('four'), 'firefox › ' + name('one')]).join('\n')));
+  const unmeasuredShard = assign(cases, 'chromium', 2, recorded);
+  assert(summary({ project: 'chromium', shard: '1/2', cases: 4, assignment: unmeasuredShard, mine: unmeasuredShard.shards[0] })
+    .includes(unmeasuredNotice([`${name('four')} (40 s)`]).join('\n')));
   // A case reported twice is called out, and kept out of the reusable durations.
   const twice = compare(matrix, [blob({ results: [{ title: 'one', seconds: 5 }] }), blob({ results: [{ title: 'one', seconds: 6 }] })], { timings: recorded, find });
   assert.deepEqual(twice.engines[0].repeated, [name('one')]);
@@ -318,4 +326,9 @@ test('workflow browser jobs run exactly their assigned list under the planned se
   assert.deepEqual(report.steps[compareIndex].env, { CI_MATRIX: '${{ needs.plan.outputs.matrix }}', ORRERY_TEST_GROUPS: job.env.ORRERY_TEST_GROUPS,
     ORRERY_TEST_MODE: job.env.ORRERY_TEST_MODE, ORRERY_PREVIOUS_COVERAGE: job.env.ORRERY_PREVIOUS_COVERAGE });
   assert(!workflow.jobs.ci.needs.includes('report'), 'Shard balance never decides the required gate');
+  // Nor may an error in the comparison turn an otherwise passing run red, or
+  // keep its evidence from being uploaded.
+  assert.equal(report.steps[compareIndex]['continue-on-error'], true);
+  assert.equal(report.steps[compareIndex + 1].with.name, 'shard-timings');
+  assert.equal(report.steps[compareIndex + 1].if, 'always()');
 });
