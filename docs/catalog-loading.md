@@ -195,14 +195,18 @@ during a gesture. Scrubbing preserves the real-time preference and signed resume
 
 Each input immediately replaces the pending seek intent. Cached previews coalesce
 into the next eligible frame, with a 16–250ms interval adapted to CPU frame submission
-cost. This is not a GPU-completion measurement. Cold targets settle for 160ms before
+cost, measured only after that target commits. This is not a GPU-completion measurement. Cold targets settle for 160ms before
 starting new reads; release flushes the final intent immediately. Deferred demand can
 stop excess reads while retaining useful ordered-prefix work, without pumping new
-requests or restarting exhausted retries for each pointer movement.
+requests or restarting exhausted retries for each pointer movement. A recovery signal
+received while deferred is retained for one eligible retry. View invalidations still
+repaint the committed date during deferral; they do not advance or pack the target.
 
 Scene, date and counts still publish through the draw-receipt transaction in both
 renderers. The target label is separate from the committed date. Share URLs and new
-comet windows settle on release; obsolete comet windows cannot replace newer intent.
+comet windows settle on release; explicit seek generations reject obsolete window
+results. During ordinary playback, completed windows that still cover the current
+date may publish while the next window loads.
 No additional data export, asteroid cache or discovery-playback mode is introduced.
 Large forward seeks still require the missing catalogue prefix, and a single phase
 rebase can still be expensive. The scheduler bounds repeated work, not catalogue size.

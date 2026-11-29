@@ -287,6 +287,8 @@ async function run({ browser, name, output = '.context/time-scrubber', fixtureRo
       assert.equal((await state()).jed, START + 32);
       await finish();
 
+      await require('./time-scrubber-rendering.cjs').run(page);
+
       // Real-time preference survives a scrub to today, without resuming.
       await page.evaluate(() => {
         const app = window.catalogTest.app;

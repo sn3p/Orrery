@@ -146,12 +146,14 @@ test('obsolete comet windows cannot publish success or failure after a reversal'
       return { segments: [] };
     } };
     const acquisition = new Acquisition(() => {}, async () => source);
-    const context = jed => ({ jed, catalogue: [row] });
+    const context = jed => ({ jed, catalogue: [row], seekGeneration: acquisition.seekGeneration });
     await acquisition.select([row.id], false, context(100));
     const original = acquisition.data[row.id];
     delayed = true;
+    acquisition.setSeekGeneration(1);
     const pending = acquisition.select([row.id], false, context(500));
     while (!release) await new Promise(resolve => setImmediate(resolve));
+    acquisition.setSeekGeneration(2);
     void acquisition.select([row.id], false, context(100));
     release(); await pending;
     assert.equal(acquisition.data[row.id], original);
@@ -159,4 +161,86 @@ test('obsolete comet windows cannot publish success or failure after a reversal'
     assert.equal(acquisition.requests.size, 0);
     acquisition.close();
   }
+});
+
+test('slow moving playback windows publish useful verified data before playback stops', async () => {
+  const row = { ...entry, periodDays: 3652.5, coverage: [{ start: 0, end: 100000, end_inclusive: true }] };
+  const releases = [], calls = [];
+  const source = { getObject: () => row, close() {}, async loadWindow(id, options) {
+    calls.push(options);
+    await new Promise(resolve => releases.push(resolve));
+    return { segments: [{ key: String(options.start), coverage: row.coverage[0], series: {
+      start: 0, step: 100000, states: [[0, 0, 0, 1, 0, 0], [100000, 0, 0, 1, 0, 0]],
+    } }] };
+  } };
+  const acquisition = new Acquisition(() => {}, async () => source);
+  const context = jed => ({ jed, catalogue: [row] });
+  const waitForRequest = async () => { while (!releases.length) await new Promise(resolve => setImmediate(resolve)); };
+  try {
+    void acquisition.select([row.id], false, context(5000));
+    for (let i = 1; i <= 5; i++) {
+      await waitForRequest();
+      const pending = acquisition.select([row.id], false, context(5000 + i * 64));
+      releases.shift()(); await pending;
+      assert(acquisition.data[row.id], 'A useful completion must become visible despite the next playback bucket');
+      assert(positionAt(acquisition.data[row.id], 5000 + i * 64), 'The current playback date has a verified position');
+      assert.equal(acquisition.data[row.id].displayWindow.start, calls[i - 1].start);
+    }
+  } finally {
+    acquisition.close();
+    for (const release of releases) release();
+  }
+});
+
+
+test('an explicit uncommitted seek invalidates overlapping comet work without reviving the old intent', async () => {
+  for (const fail of [false, true]) {
+    const row = { ...entry, periodDays: 3652.5, coverage: [{ start: 0, end: 100000, end_inclusive: true }] };
+    let release, delayed = false, calls = 0;
+    const source = { getObject: () => row, close() {}, async loadWindow() {
+      calls++;
+      if (delayed) {
+        await new Promise(resolve => { release = resolve; });
+        if (fail) throw Error('obsolete overlapping window failed');
+      }
+      return { segments: [] };
+    } };
+    const acquisition = new Acquisition(() => {}, async () => source);
+    const context = (jed, seekGeneration = acquisition.seekGeneration) => ({ jed, catalogue: [row], seekGeneration });
+    await acquisition.select([row.id], false, context(5000));
+    const original = acquisition.data[row.id];
+    delayed = true;
+    const pending = acquisition.select([row.id], false, context(5064));
+    while (!release) await new Promise(resolve => setImmediate(resolve));
+    // App invalidates immediately when the target changes, not when it draws.
+    acquisition.setSeekGeneration(1);
+    release(); await pending;
+    assert.equal(acquisition.data[row.id], original);
+    assert.notEqual(acquisition.states[row.id], 'error');
+    assert.equal(acquisition.requests.size, 0, 'Uncommitted intent must not restart the previous selection');
+    await acquisition.select([row.id], false, context(5064, 0));
+    assert.equal(calls, 2, 'A stale acquire continuation cannot revive the old intent');
+    delayed = false;
+    await acquisition.select([row.id], false, context(5080));
+    assert.equal(calls, 3);
+    assert.equal(acquisition.states[row.id], 'ready');
+    assert.notEqual(acquisition.data[row.id], original);
+    acquisition.close();
+  }
+});
+
+
+test('whole comet series remain reusable when an explicit seek changes during acquisition', async () => {
+  let release;
+  const series = { start: 0, step: 100, states: [[0, 0, 0, 1, 0, 0], [100, 0, 0, 1, 0, 0]] };
+  const source = { close() {}, async load() { await new Promise(resolve => { release = resolve; }); return { series }; } };
+  const acquisition = new Acquisition(() => {}, async () => source);
+  const pending = acquisition.select(['1P'], false, { jed: 10 });
+  while (!release) await new Promise(resolve => setImmediate(resolve));
+  acquisition.setSeekGeneration(1);
+  void acquisition.select(['1P'], false, { jed: 20, seekGeneration: 1 });
+  release(); await pending;
+  assert.equal(acquisition.data['1P'], series, 'Nonwindowed data is independent of seek date');
+  assert.equal(acquisition.states['1P'], 'ready');
+  acquisition.close();
 });
