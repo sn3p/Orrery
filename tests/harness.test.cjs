@@ -207,10 +207,27 @@ async function discover(...args) {
   return rows;
 }
 
+test('split comet cases together run every former controls suite exactly once', () => {
+  const { panelSuites } = require('./comets-browser.cjs');
+  // The former single "controls" case ran these five suites, then the positions sequence.
+  const former = ['options-feedback', 'comet-chooser', 'info-dialogs', 'options-help', 'asteroid-count'];
+  assert.deepEqual(panelSuites('all'), former);
+  const scheduled = ['options', 'chooser', 'positions'].flatMap(part => panelSuites(part));
+  assert.deepEqual([...scheduled].sort(), [...former].sort());
+  assert.deepEqual(panelSuites('positions'), []);
+  for (const part of ['selection', 'lifecycle']) assert.deepEqual(panelSuites(part), []);
+  for (const suite of former) assert.equal(typeof require(`./${suite}.cjs`), 'function', suite);
+  // Exactly these parts are scheduled, per renderer, by the native spec.
+  const spec = fs.readFileSync(path.join(__dirname, 'playwright/browser.spec.cjs'), 'utf8');
+  assert.deepEqual([...spec.matchAll(/\['(\w+)', 'comet [^']+'\]/g)].map(match => match[1]), ['options', 'chooser', 'positions']);
+});
+
 test('native discovery preserves the complete case inventory of every project', async () => {
   const all = await discover();
   const required = ['historical fixture assets', 'preview entry', 'preview footer loading', 'atomic date seeks', 'first-visit introduction', 'main playback and date controls', 'promoted root', 'configured promotion', 'default indexed catalogue', 'development texture lifecycle', 'raw App lifecycle', 'comet selection persistence, races and history',
-    ...['three', 'pixi'].flatMap(renderer => [`comet controls, scientific positions and populations (${renderer})`,
+    ...['three', 'pixi'].flatMap(renderer => [`comet options feedback, help and populations (${renderer})`,
+      `comet chooser and information dialogs (${renderer})`,
+      `comet scientific positions, responsive layout and recovery (${renderer})`,
       `comet acquisition, replacement and public startup (${renderer})`]), 'named planets and dwarfs',
     ...['unified'].flatMap(app => ['GPU numerics', 'rendering, readouts', 'options controls',
       'pixel ratio and display transitions', 'texture recovery', 'benchmark frames'].map(title => `${app} / ${title}`))];
@@ -218,7 +235,7 @@ test('native discovery preserves the complete case inventory of every project', 
   const catalogueChromium = ['catalogue benchmark completion', 'catalogue configured preview development'];
   for (const browser of ['chromium', 'firefox', 'webkit']) {
     const cases = all.filter(row => row.project === browser);
-    assert.equal(cases.length, 58);
+    assert.equal(cases.length, 62);
     for (const renderer of ['pixi', 'three']) {
       assert.equal(cases.filter(row => row.title.includes(`time scrubber previews, loading races and accessible controls (${renderer})`)).length, 1);
     }

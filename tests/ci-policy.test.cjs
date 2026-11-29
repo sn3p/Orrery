@@ -273,7 +273,7 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     });
   };
   const core = discover('core');
-  assert.equal(core.length, 51);
+  assert.equal(core.length, 55);
   assert(core.some(row => row.title.startsWith('time scrubber')));
   assert(core.some(row => row.project === 'chromium' && row.title.startsWith('comet selection')));
   for (const browser of ['firefox', 'webkit']) {
@@ -288,7 +288,7 @@ test('native selection retains core in Chromium, smoke in other engines and two 
     assert(ui.some(row => row.project === browser && row.title === 'pixel ratio and display transitions'));
     assert(ui.some(row => row.project === browser && row.title.startsWith('preview footer')));
   }
-  const full = discover('full'); assert.equal(full.length, 187);
+  const full = discover('full'); assert.equal(full.length, 199);
   assert(full.some(row => row.title.includes('configured promotion')));
   assert(full.some(row => row.title.includes('benchmark CLI provenance')));
   // Follow actual workflow outputs through native discovery and its shards.

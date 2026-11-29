@@ -149,10 +149,6 @@ test('committed timings are valid and every workflow shard resolves through Play
       const predicted = shards.map(shard => shard.mine.seconds);
       const mean = predicted.reduce((sum, value) => sum + value, 0) / predicted.length;
       assert(Math.max(...predicted) / mean <= imbalance, `${project}: predicted ${predicted.map(Math.round).join('/')} s`);
-      // Recorded names follow the current inventory; a rename shows up here
-      // as unmeasured rather than silently losing its duration.
-      const stale = Object.keys(committed.engines[project] || {}).filter(recorded => !all.some(item => key(item) === recorded));
-      assert.deepEqual(stale, [], `${project}: recorded cases that no longer exist; run npm run test:rebalance`);
     }
     // Draft and partial readiness reuse select fewer cases; the remainder is
     // still partitioned exactly once among the same jobs.

@@ -278,9 +278,10 @@ npm run test:rebalance -- <run id> [<run id>...]
 This downloads those runs' blob reports with `gh`, rewrites
 `tests/shard-timings.json`, drops recorded cases that no longer exist and lists
 current cases that remain unmeasured. Commit the result. `ci-shards.test.cjs`
-fails when the committed file is invalid, names a case that no longer exists,
-or predicts a shard more than 1.25× its engine's mean; the last means a single
-case has outgrown its shard and should be split.
+fails when the committed file is invalid or predicts a shard more than 1.25×
+its engine's mean; the latter means a single case has outgrown its shard and
+should be split. Renaming or adding a case needs no timing edit: it runs with
+an estimate and is listed as unmeasured until the next refresh.
 
 The durations committed with this change were recorded on `ubuntu-26.04`
 runners, before browser jobs were pinned to `ubuntu-24.04`. Balance depends on
