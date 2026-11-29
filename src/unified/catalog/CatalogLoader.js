@@ -39,6 +39,7 @@ export default class CatalogLoader {
     this.failedRequiredCount = 0;
     this.failures = 0;
     this.deferred = false;
+    this.pendingResumeRetry = false;
   }
 
   activate(source, date) {
@@ -77,7 +78,13 @@ export default class CatalogLoader {
     // A speculative failure gets a fresh bounded attempt once those records
     // become necessary. Recovery signals may also retry a required read, but
     // repeated frames at the same blocked date cannot create a retry loop.
-    if (!defer && this.errorKind === "read" && ((retryOnAdvance && this.buffering && required > this.failedRequiredCount) || resume)) this.retry();
+    // Visibility/playback can resume while scrubbing still defers work. Keep
+    // that one recovery opportunity until an eligible demand consumes it.
+    if (this.errorKind === "read") {
+      this.pendingResumeRetry ||= resume;
+      if (!defer && ((retryOnAdvance && this.buffering && required > this.failedRequiredCount)
+        || this.pendingResumeRetry)) this.retry();
+    } else this.pendingResumeRetry = false;
     this.pump();
     return this.readyToDraw(date);
   }
@@ -188,6 +195,7 @@ export default class CatalogLoader {
 
   retry() {
     if (this.disposed || this.errorKind === "commit") return;
+    this.pendingResumeRetry = false;
     this.error = null;
     this.errorKind = null;
     this.failures = 0;

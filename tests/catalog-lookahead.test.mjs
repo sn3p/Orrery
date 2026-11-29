@@ -112,3 +112,36 @@ test('deferred scrub demand retargets without starting reads or reviving failed 
   assert.equal(loader.accept({ type: 'batch', sourceId: 's', catalogId: 'c', start: first.end, end: last.end }, loader.generation - 1), false);
   loader.dispose();
 });
+
+test('a deferred visibility recovery retries a failed read once when demand resumes', async () => {
+  let reads = 0;
+  const failingSource = () => {
+    const source = makeSource([10]);
+    source.read = async function* () { reads++; throw new Error('offline'); };
+    return source;
+  };
+  const source = failingSource(), date = source.info.chunks[0].last_disc;
+  const loader = new CatalogLoader({ activate() {}, commit() {}, changed() {}, retryDelays: [] });
+  loader.activate(source, date);
+  await loader.request.done;
+  assert.equal(reads, 1);
+  loader.demand(date, { hidden: true });
+  loader.demand(date, { hidden: false, defer: true, retryOnAdvance: false });
+  loader.demand(date, { defer: true, retryOnAdvance: false });
+  assert.equal(reads, 1, 'Recovery must wait for deferred work to be allowed');
+  loader.demand(date, { defer: false, retryOnAdvance: false });
+  assert.equal(reads, 2, 'Returning to the screen survives a deferred demand');
+  await loader.request.done;
+  loader.demand(date, { defer: false, retryOnAdvance: false });
+  loader.demand(date, { defer: true, retryOnAdvance: false });
+  loader.demand(date, { defer: false, retryOnAdvance: false });
+  assert.equal(reads, 2, 'One recovery signal cannot repeatedly revive exhausted reads');
+
+  loader.demand(date, { hidden: true });
+  loader.demand(date, { hidden: false, defer: true });
+  loader.activate(failingSource(), date);
+  await loader.request.done;
+  loader.demand(date, { defer: false, retryOnAdvance: false });
+  assert.equal(reads, 3, 'Replacing a source discards old deferred recovery signals');
+  loader.dispose();
+});
