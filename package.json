@@ -48,7 +48,7 @@
     "postcss-import": "^17.0.1",
     "postcss-loader": "^8.2.2",
     "postcss-preset-env": "^11.6.3",
-    "tar": "^7.5.23",
+    "tar": "^8.0.2",
     "terser-webpack-plugin": "^5.6.1",
     "webpack": "^5.113.0",
     "webpack-cli": "^7.3.1",
